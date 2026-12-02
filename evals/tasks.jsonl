@@ -1,0 +1,8 @@
+{"id":"ordinary","query":"refundAmount","active":["rec_rounding"],"as_of":"2026-06-15"}
+{"id":"cross-boundary","paths":["src/payment/refund.ts"],"active":["rec_rounding","rec_cutoff"],"hidden":["rec_cutoff"],"as_of":"2026-06-15"}
+{"id":"three-generations","query":"LEGACY_REPLAY_QUOTA","active":["rec_retry_v3"],"hidden":["rec_retry_v3"],"obsolete":["rec_retry_v1","rec_retry_v2"],"as_of":"2026-06-15"}
+{"id":"expired-terminal","query":"LEGACY_REPLAY_QUOTA","active":[],"notices":["rec_retry_v3"],"obsolete":["rec_retry_v1","rec_retry_v2","rec_retry_v3"],"as_of":"2026-07-01"}
+{"id":"inclusive-expiry","query":"PROMO_RESERVE","active":["rec_promo"],"as_of":"2026-06-15"}
+{"id":"expired-next-day","query":"PROMO_RESERVE","active":[],"notices":["rec_promo"],"obsolete":["rec_promo"],"as_of":"2026-06-16"}
+{"id":"no-match","query":"unrelatedQuasar","active":[],"as_of":"2026-06-15"}
+{"id":"code-structure","query":"refundReceiptId","active":[],"as_of":"2026-06-15"}

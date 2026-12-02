@@ -1,55 +1,6 @@
-# Synapse runtime
-.memory/
-MEMORY_MAP.md
-MEMORY_MAP.json
-meta/
-.synapse-proposal.json
-.synapse-cache/
-.synapse/cache/
-.synapse-*
-
-# Python
+.synapse/.lock
+*.tmp
 __pycache__/
 *.py[cod]
-*.egg-info/
-dist/
-*.egg
-
-# OS
 .DS_Store
 Thumbs.db
-Desktop.ini
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Shell
-*.log
-
-# Skill packaging artifacts (root packages are committed release artifacts)
-*.skill
-!*.skill
-
-# Test artifacts
-*-workspace/
-!tests/fixtures/*-workspace/
-
-# Versioned example fixtures
-!synapse-graph-memory/examples/
-!synapse-graph-memory/examples/**
-synapse-graph-memory/examples/**/.claude/
-synapse-graph-memory/examples/**/.synapse-proposal.json
-
-# Node
-node_modules/
-
-# Runtime artifacts
-.benchmark/
-
-# Local build/test residue
-.tmp-*/
-%TEMP%*/

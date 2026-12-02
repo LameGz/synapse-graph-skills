@@ -1,161 +1,126 @@
-#!/usr/bin/env python3
-"""install_adapter.py — Pluggable host adapter installer for Synapse.
-
-Different agent hosts integrate with Synapse in different ways, but the
-memory policy always lives in the shared scripts — adapters only normalize
-lifecycle events (detect / register hooks or instructions / prefetch /
-record). Adding a new host means dropping a module into ``hosts/`` that
-exposes ``NAME``, ``ALIASES``, ``detect()`` and ``install()``.
-
-Usage:
-  python adapters/install_adapter.py list
-  python adapters/install_adapter.py auto --project .
-  python adapters/install_adapter.py claude-code --project .
-  python adapters/install_adapter.py codex --project .
-  python adapters/install_adapter.py gemini-cli --project .
-  python adapters/install_adapter.py pi --project .
-  python adapters/install_adapter.py generic --project .
-
-Options:
-  --synapse-root <dir>  Path to the synapse-graph-memory skill
-                        (default: <repo>/synapse-graph-memory, falling back to
-                        ~/.claude/skills/synapse-graph-memory)
-"""
-
-from __future__ import annotations
+"""Install Synapse's declarative rules into an existing project."""
 
 import argparse
-import importlib.util
-import json
+import os
+import re
 import sys
-from datetime import datetime, timezone
+import tempfile
 from pathlib import Path
 
-ADAPTERS_DIR = Path(__file__).resolve().parent
-HOSTS_DIR = ADAPTERS_DIR / "hosts"
-MARKER = Path(".synapse") / "adapter.json"
+
+ADAPTERS = Path(__file__).resolve().parent
+HOSTS = {
+    "codex": "AGENTS.md",
+    "claude-code": "CLAUDE.md",
+    "gemini-cli": "GEMINI.md",
+    "cursor": ".cursor/rules/synapse.mdc",
+}
+MARKERS = ("<!-- synapse:begin -->", "<!-- synapse:end -->")
+BOM = b"\xef\xbb\xbf"
 
 
-def discover_hosts() -> dict[str, dict]:
-    """Import every hosts/*.py and index them by NAME and ALIASES."""
-    hosts: dict[str, dict] = {}
-    if not HOSTS_DIR.is_dir():
-        return hosts
-    for path in sorted(HOSTS_DIR.glob("*.py")):
-        if path.name.startswith("_"):
-            continue
-        spec = importlib.util.spec_from_file_location(f"synapse_host_{path.stem}", path)
-        if spec is None or spec.loader is None:
-            continue
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        entry = {
-            "name": getattr(module, "NAME", path.stem),
-            "aliases": list(getattr(module, "ALIASES", [])),
-            "detect": getattr(module, "detect", lambda project: False),
-            "install": getattr(module, "install", None),
-            "describe": getattr(module, "describe", lambda: ""),
-            "module": path.stem,
-        }
-        if entry["install"] is None:
-            continue
-        host_entry = dict(entry)
-        host_entry["describe"] = entry["describe"]()
-        hosts[entry["name"]] = host_entry
-        for alias in entry["aliases"]:
-            hosts.setdefault(alias, host_entry)
-    return hosts
-
-
-def resolve_synapse_root(arg: str | None) -> Path:
-    candidates = []
-    if arg:
-        candidates.append(Path(arg))
-    candidates.append(ADAPTERS_DIR.parent / "synapse-graph-memory")
-    home_skills = Path.home() / ".claude" / "skills" / "synapse-graph-memory"
-    candidates.append(home_skills)
-    for cand in candidates:
-        if (cand / "scripts").is_dir():
-            return cand.resolve()
-    raise SystemExit(
-        "synapse-graph-memory skill not found. Pass --synapse-root <dir> "
-        f"(tried: {', '.join(str(c) for c in candidates)})"
-    )
-
-
-def write_marker(project: Path, host: str, synapse_root: Path) -> Path:
-    marker = project / MARKER
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(
-        json.dumps(
-            {
-                "host": host,
-                "synapse_root": str(synapse_root),
-                "installed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    return marker
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("host", help="Host adapter name, alias, 'auto' (detect), or 'list'")
-    parser.add_argument("--project", default=".", help="Target project root (default: cwd)")
-    parser.add_argument("--synapse-root", help="Path to synapse-graph-memory skill")
-    args = parser.parse_args()
-
-    hosts = discover_hosts()
-    if args.host == "list":
-        print("Available host adapters:")
-        seen: set[str] = set()
-        for entry in hosts.values():
-            if entry["name"] in seen:
-                continue
-            seen.add(entry["name"])
-            aliases = ", ".join(entry["aliases"])
-            print(f"  {entry['name']:<14} aliases: {aliases:<28} {entry['describe']}")
-        return 0
-
-    synapse_root = resolve_synapse_root(args.synapse_root)
-    project = Path(args.project).resolve()
-
-    if args.host == "auto":
-        chosen = None
-        for entry in hosts.values():
-            try:
-                if entry["detect"](project):
-                    chosen = entry
-                    break
-            except Exception:
-                continue
-        if chosen is None:
-            chosen = hosts["generic"]
-        host_key = chosen["name"]
-        print(f"Auto-detected host: {host_key}")
+def quote(path):
+    value = path.as_posix()
+    if os.name == "nt":
+        value = re.sub(r'["$\x60]', lambda match: chr(96) + match[0], value)
     else:
-        chosen = hosts.get(args.host)
-        if chosen is None:
-            print(f"Unknown host: {args.host}. Use 'list' to see options.", file=sys.stderr)
-            return 2
-        host_key = args.host
+        value = re.sub(r'["$\\\x60]', lambda match: "\\" + match[0], value)
+    return f'"{value}"'
 
+
+def template(host, project, script):
+    interpreter = quote(Path(sys.executable).absolute())
+    prefix = "& " if os.name == "nt" else ""
+    command = f"{prefix}{interpreter} {quote(script)} --project {quote(project)}"
+    instructions = (ADAPTERS / "hosts/instructions.md").read_text(encoding="utf-8").rstrip("\n")
+    block = "\n".join([MARKERS[0], instructions.replace("@COMMAND@", command), MARKERS[1]])
+    if host == "cursor":
+        cursor = (ADAPTERS / "hosts/cursor.mdc").read_text(encoding="utf-8")
+        return cursor.replace("@INSTRUCTIONS@", block)
+    return block + "\n"
+
+
+def marker_spans(text):
+    matches = []
+    for marker in MARKERS:
+        hits = list(re.finditer(rf"(?m)^{re.escape(marker)}(?=\r?$)", text))
+        if text.count(marker.removesuffix(" -->")) != len(hits) or len(hits) > 1:
+            raise ValueError("invalid or duplicate Synapse markers")
+        matches.extend(hits)
+    if matches and (len(matches) != 2 or matches[0].start() >= matches[1].start()):
+        raise ValueError("missing or reversed Synapse markers")
+    return matches
+
+
+def integrate(old, rendered, host):
+    bom = BOM if old.startswith(BOM) else b""
+    text = old[len(bom):].decode("utf-8")
+    spans = marker_spans(text)
+    newline_match = re.search(r"\r\n|\n", text)
+    newline = newline_match[0] if newline_match else "\n"
+    if spans:
+        start, end = spans[0].start(), spans[1].end()
+        start_block = rendered.index(MARKERS[0])
+        end_block = rendered.index(MARKERS[1]) + len(MARKERS[1])
+        block = rendered[start_block:end_block]
+        previous = text[start:end]
+        if previous.replace("\r\n", "\n") == block:
+            return old
+        line_ending = re.search(r"\r\n|\n", previous)
+        block = block.replace("\n", line_ending[0] if line_ending else newline)
+        merged = text[:start] + block + text[end:]
+    elif host == "cursor":
+        if text.strip():
+            raise ValueError("Cursor rules already exist without Synapse markers")
+        merged = rendered.replace("\n", newline)
+    else:
+        separator = ("" if text.endswith("\n") else newline) + newline if text else ""
+        merged = text + separator + rendered.replace("\n", newline)
+    return bom + merged.encode("utf-8")
+
+
+def install(host, project, root):
+    if not project.is_dir():
+        raise ValueError(f"project directory does not exist: {project}")
+    script = root / "scripts/synapse.py"
+    if not script.is_file():
+        raise ValueError(f"Synapse script does not exist: {script}")
+    target = project / HOSTS[host]
+    old = target.read_bytes() if target.exists() else b""
+    content = integrate(old, template(host, project, script), host)
+    if content == old:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
     try:
-        written = chosen["install"](project, synapse_root, host_key)
-    except TypeError:
-        written = chosen["install"](project, synapse_root)
-    marker = write_marker(project, chosen["name"], synapse_root)
-    written.append(str(marker.relative_to(project)))
+        with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as handle:
+            temp = Path(handle.name)
+            handle.write(content)
+        if target.exists():
+            temp.chmod(target.stat().st_mode)
+        os.replace(temp, target)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
-    print(f"Installed Synapse adapter for '{chosen['name']}' in {project}")
-    for item in written:
-        print(f"  wrote: {item}")
-    print(f"Memory engine: {synapse_root}")
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=("list", *HOSTS))
+    parser.add_argument("--project", type=Path, default=Path("."))
+    parser.add_argument("--synapse-root", type=Path, default=ADAPTERS.parent / "synapse-graph-memory")
+    args = parser.parse_args()
+    if args.host == "list":
+        for host, file in HOSTS.items():
+            print(f"{host}\t{file}")
+        return 0
+    try:
+        install(args.host, args.project.resolve(), args.synapse_root.resolve())
+    except (OSError, ValueError) as error:
+        print(f"{HOSTS[args.host]}: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

@@ -1,140 +1,87 @@
-#!/usr/bin/env python3
-"""build_dist.py — Single-source build & sync for the Synapse skill suite.
-
-The canonical scripts live in `synapse-graph-memory/scripts/` (plus its
-hooks/). Dependent skills (`synapse-daily-note`, `synapse-init`,
-`synapse-timeline`) receive synced copies at build time, per
-`scripts/dist-manifest.json`. Files listed in a target's `keep` are never
-overwritten (e.g. synapse-init's init.sh wrapper).
-
-Usage:
-  python scripts/build_dist.py            # sync scripts into skills
-  python scripts/build_dist.py --check    # exit 1 if any target drifted (CI gate)
-  python scripts/build_dist.py --package  # additionally rebuild the 4 .skill zips
-"""
-
-from __future__ import annotations
+"""Build or verify the single Synapse skill package."""
 
 import argparse
-import json
+import os
 import sys
-import zipfile
+import tempfile
+from collections import Counter
 from pathlib import Path
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-MANIFEST_PATH = REPO_ROOT / "scripts" / "dist-manifest.json"
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 
-def load_manifest() -> dict:
-    data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    if "source_skill" not in data or "targets" not in data:
-        raise SystemExit(f"Invalid manifest: {MANIFEST_PATH}")
-    return data
+ROOT = Path(__file__).resolve().parents[1]
+SKILL = "synapse-graph-memory"
+PACKAGE = ROOT / f"{SKILL}.skill"
+EXAMPLE = "examples/ledger"
+MEMBERS = (
+    "SKILL.md",
+    *(f"scripts/{name}.py" for name in ("model", "recall", "store", "synapse")),
+    *(f"{EXAMPLE}/src/{name}.ts" for name in ("ledger/close", "payment/refund")),
+    *(f"{EXAMPLE}/docs/{name}.md" for name in ("day-cut", "retry-v1", "retry-v2")),
+    *(f"{EXAMPLE}/.synapse/records/{name}.md" for name in (
+        "rec_rounding", "rec_cutoff", "rec_retry_v1", "rec_retry_v2", "rec_retry_v3", "rec_promo")),
+)
 
 
-def shared_scripts(source_skill: Path) -> list[Path]:
-    scripts_dir = source_skill / "scripts"
-    files = sorted(
-        p for p in scripts_dir.rglob("*")
-        if p.is_file() and "__pycache__" not in p.parts
-    )
-    if not files:
-        raise SystemExit(f"No scripts found under {scripts_dir}")
+def sources():
+    files = {}
+    for member in sorted(MEMBERS):
+        name = f"{SKILL}/{member}"
+        content = (ROOT / name).read_bytes()
+        content.decode("utf-8")
+        if b"\r" in content:
+            raise ValueError(f"expected LF text: {name}")
+        files[name] = content
     return files
 
 
-def rel_target(shared_file: Path, source_scripts: Path) -> Path:
-    return shared_file.relative_to(source_scripts)
+def package(files):
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=ROOT, suffix=".tmp", delete=False) as handle:
+            temp = Path(handle.name)
+        with ZipFile(temp, "w") as archive:
+            for name, content in files.items():
+                archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
+        os.replace(temp, PACKAGE)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
-def sync(manifest: dict, check_only: bool) -> tuple[list[str], list[str]]:
-    """Returns (changed, up_to_date) rel-path reports."""
-    source = REPO_ROOT / manifest["source_skill"]
-    source_scripts = source / "scripts"
-    shared = shared_scripts(source)
-    changed: list[str] = []
-    up_to_date: list[str] = []
-
-    for target_name, cfg in manifest["targets"].items():
-        target = REPO_ROOT / target_name
-        if not target.is_dir():
-            raise SystemExit(f"Target skill missing: {target_name}")
-        keep = set(cfg.get("keep", []))
-        include = cfg.get("include", "*")
-        for shared_file in shared:
-            rel = rel_target(shared_file, source_scripts)
-            if include != "*" and rel.as_posix() not in include:
-                continue
-            if rel.as_posix() in keep:
-                continue
-            dest = target / "scripts" / rel
-            src_bytes = shared_file.read_bytes()
-            if dest.exists() and dest.read_bytes() == src_bytes:
-                up_to_date.append(f"{target_name}/scripts/{rel.as_posix()}")
-                continue
-            changed.append(f"{target_name}/scripts/{rel.as_posix()}")
-            if not check_only:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(src_bytes)
-
-    return changed, up_to_date
+def check(files):
+    with ZipFile(PACKAGE) as archive:
+        counts = Counter(archive.namelist())
+        missing = sorted(files.keys() - counts.keys())
+        unexpected = sorted(counts.keys() - files.keys())
+        duplicates = sorted(name for name, count in counts.items() if count > 1)
+        drift = [name for name, content in files.items()
+                 if counts[name] == 1 and archive.read(name) != content]
+    for label, members in (("missing", missing), ("unexpected", unexpected),
+                           ("duplicate", duplicates), ("byte drift", drift)):
+        for name in members:
+            print(f"{label}: {name}", file=sys.stderr)
+    return not (missing or unexpected or duplicates or drift)
 
 
-def _excluded(rel_parts: tuple[str, ...], excludes: set[str]) -> bool:
-    for i in range(len(rel_parts)):
-        if "/".join(rel_parts[: i + 1]) in excludes:
-            return True
-    return False
-
-
-def package(manifest: dict) -> list[Path]:
-    excludes = set(manifest.get("package_exclude", []))
-    zips: list[Path] = []
-    for skill_name in [manifest["source_skill"], *manifest["targets"].keys()]:
-        skill_dir = REPO_ROOT / skill_name
-        if not skill_dir.is_dir():
-            continue
-        out = REPO_ROOT / f"{skill_name}.skill"
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-            for f in sorted(skill_dir.rglob("*")):
-                if not f.is_file():
-                    continue
-                if "__pycache__" in f.parts or f.suffix == ".pyc" or f.name == ".DS_Store":
-                    continue
-                if _excluded(f.relative_to(skill_dir).parts, excludes):
-                    continue
-                zf.write(f, f.relative_to(REPO_ROOT).as_posix())
-        zips.append(out)
-    return zips
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync and package Synapse skills.")
-    parser.add_argument("--check", action="store_true", help="Fail if any target drifted; write nothing")
-    parser.add_argument("--package", action="store_true", help="Also rebuild the .skill zips")
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--package", action="store_true")
+    mode.add_argument("--check", action="store_true")
     args = parser.parse_args()
-
-    manifest = load_manifest()
-    changed, up_to_date = sync(manifest, check_only=args.check)
-
-    if args.check:
-        if changed:
-            print("Drift detected — run `python scripts/build_dist.py` to fix:")
-            for item in changed:
-                print(f"  DRIFT: {item}")
+    try:
+        files = sources()
+        if args.package:
+            package(files)
+        elif not check(files):
             return 1
-        print(f"build_dist check: {len(up_to_date)} synced files up to date.")
-        return 0
-
-    for item in changed:
-        print(f"SYNCED: {item}")
-    print(f"build_dist: {len(changed)} file(s) synced, {len(up_to_date)} already up to date.")
-
-    if args.package:
-        for z in package(manifest):
-            print(f"PACKAGED: {z.name} ({z.stat().st_size // 1024} KB)")
+    except (OSError, ValueError, BadZipFile, RuntimeError, NotImplementedError) as error:
+        print(f"{PACKAGE.name}: {error}", file=sys.stderr)
+        return 1
+    print(f"{PACKAGE.name}: {len(files)} members {'packaged' if args.package else 'verified'}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

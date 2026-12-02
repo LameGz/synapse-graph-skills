@@ -2,40 +2,29 @@ name: Lint
 
 on:
   push:
-    branches: [master, develop]
   pull_request:
-    branches: [master]
 
 jobs:
-  markdownlint:
-    name: Markdown lint
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Lint README files
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the inventory, line limits, JSON and frontmatter
+        run: >-
+          python tests/test_distribution.py
+          DistributionTests.test_tree_and_line_limits
+          DistributionTests.test_json_and_frontmatter_fixtures
+      - name: Lint Markdown
         uses: DavidAnson/markdownlint-cli2-action@v16
         with:
           globs: |
             README.md
             README.zh-CN.md
-            docs/*.md
-          config: .markdownlint.json
-
-  jsonlint:
-    name: JSON lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate all JSON files
-        run: python3 scripts/validate_fixtures.py json
-
-  yamllint:
-    name: YAML frontmatter lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check YAML frontmatter in SKILL.md files
-        run: python3 scripts/validate_fixtures.py frontmatter
+            RELEASE_NOTES.md
+            adapters/hosts/instructions.md
+            synapse-graph-memory/SKILL.md
+            synapse-graph-memory/examples/ledger/docs/*.md
+            synapse-graph-memory/examples/ledger/.synapse/records/*.md
