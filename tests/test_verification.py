@@ -66,6 +66,13 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(p["state"], "open")
             self.assertIn("stale_results", {g["code"] for g in p["gaps"]})
 
+    def test_unknown_source_cannot_close_a_plan(self):
+        self.src.unlink()
+        report = self.receipt()
+        output = self.plan(report)
+        self.assertEqual(output["state"], "open")
+        self.assertIn("source_missing", {gap["code"] for gap in output["gaps"]})
+
     def test_pure_symbol_query_cannot_certify_changed_source(self):
         write_fixture(self.project, "rec_symbol", applies_to=["policy.py", "config:RATE"], verified_by=["paths"])
         args = ("impact", "--symbols", "config:RATE")

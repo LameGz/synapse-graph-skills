@@ -61,7 +61,7 @@ class ModelTests(unittest.TestCase):
             "empty supersedes": self.raw.replace("supersedes: []", "supersedes:"),
             "field, list item": self.raw.replace("supersedes: []", "supersedes:\n    - rec_x"),
             "plain or JSON": self.raw.replace("supersedes: []", "supersedes:\n  - key: value"),
-            "day is out of range": self.raw.replace("2026-02-28", "2026-02-29"),
+            "invalid calendar date: 2026-02-29": self.raw.replace("2026-02-28", "2026-02-29"),
             "YYYY-MM-DD": self.raw.replace("2026-02-28", "20260228"),
             "expected draft, active or expired": self.raw.replace("status: active", "status: superseded"),
             "missing closing": self.raw.rsplit("---", 1)[0].rstrip(),

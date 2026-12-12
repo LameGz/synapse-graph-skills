@@ -42,7 +42,7 @@ CASES = (
     case("legacy-setting", LEDGER, [], "handoff", symbol=LEGACY, gaps=["source_unbound"]),
     case("legacy-boundary", LEDGER, [], "handoff", symbol=LEGACY, date="2026-06-30", gaps=["source_unbound"]),
     case("expired-setting", LEDGER, [], "", symbol=LEGACY, date="2026-07-01", gaps=["expired", "source_unbound"]),
-    case("unknown", LEDGER, ["src/other.sql"], "", gaps=["unmapped_path"]),
+    case("unknown", LEDGER, ["src/other.sql"], "", gaps=["unmapped_path", "source_missing"]),
     case("hosts", ROOT, [HOST], "host_paths archive unpacked"),
     case("runtime", ROOT, [CODE + "recall.py"], "expiry scope archive unpacked"),
     case("release", ROOT, [".github/workflows/release.yml"], "archive unpacked"),
@@ -79,7 +79,7 @@ def baselines(task):
         aliases = [row]
         for alias in aliases:
             aliases.extend(rows[key] for key in alias.data["supersedes"])
-        if any(matches_scope(alias, task["paths"], set(task["symbols"])) for alias in aliases):
+        if any(matches_scope(alias, task["paths"], set(task["symbols"]), row) for alias in aliases):
             expanded.update(ids)
     return literal, flat, expanded
 

@@ -222,6 +222,11 @@ def remember(project, fields, body, replace=False):
             data.pop("supersedes")
         data.update(fields, created=old.data["created"] if old else today,
                     updated=old.data["updated"] if old else today)
+        # A complete inline replacement can retire an inherited ADR pointer.
+        # Explicitly providing both sources is still a validation error.
+        if "source_doc" in data and "source_doc" not in fields and "evidence" in fields and body:
+            if [key for key, _ in section_values(body)] == ["Rule", "Why", "Verify"]:
+                del data["source_doc"]
         pointer = data.get("source_doc")
         if old and not body and pointer == old.data.get("source_doc"):
             body = old.body
@@ -295,6 +300,13 @@ def path_matches(pattern, path):
         if not reachable:
             return False
     return len(parts) in reachable
+
+
+def excludes_current_symbol(current, path, symbols):
+    """An inherited broad path cannot bypass today's symbol restriction on the same path."""
+    filters = current.data.get("symbols", [])
+    return bool(filters and symbols and not symbols.intersection(filters)
+                and path_matches(applies(current.data["applies_to"][0]), path))
 
 
 def project_files(project):

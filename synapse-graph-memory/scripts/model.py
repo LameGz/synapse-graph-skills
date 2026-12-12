@@ -69,7 +69,10 @@ def utc_today():
 def day(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         raise ValueError("expected YYYY-MM-DD")
-    date.fromisoformat(value)
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"invalid calendar date: {value}") from exc
     return value
 
 

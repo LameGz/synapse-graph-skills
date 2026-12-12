@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from changes import candidates, normalize
 from model import SYMBOL, applies, evidence_path, local_file, section_values
-from store import load, path_matches, read_source, require_clean, topology
+from store import excludes_current_symbol, load, path_matches, read_source, require_clean, topology
 from verification import reconcile
 
 
@@ -32,18 +32,16 @@ def traces(records, successors, paths, symbols):
             chain = [record.id]
             while chain[-1] in successors:
                 chain.append(successors[chain[-1]])
-            current = records[chain[-1]].data
-            filters = current.get("symbols", [])
+            current = records[chain[-1]]
             for hit in hits:
-                # A broad retired path must not override today's narrower symbol scope.
-                if (len(paths) == 1 and symbols and filters and "path" in hit
-                        and not symbols.intersection(filters)
-                        and path_matches(applies(current["applies_to"][0]), hit["path"])):
+                if (len(paths) == 1 and "path" in hit
+                        and excludes_current_symbol(current, hit["path"], symbols)):
                     continue
                 yield dict(hit, chain=chain)
 
 
 def impact(project, paths, symbols, as_of, *, base=None, history=0, receipt=None):
+    explicit = bool(paths)
     paths, symbols = normalize(project, paths, symbols, base)
     records, issues = load(project)
     successors, graph_issues = topology(records)
@@ -60,6 +58,9 @@ def impact(project, paths, symbols, as_of, *, base=None, history=0, receipt=None
         matches[match["chain"][-1]].append(match)
 
     gaps = [dict(code="unmapped_path", path=p) for p in paths if p not in covered_paths]
+    for path in paths:
+        if not local_file(project, path).is_file():
+            gaps.append(dict(code="source_missing" if explicit else "source_deleted", path=path))
     if not paths and symbols:
         gaps.append(dict(code="source_unbound", reason="Supply changed paths to bind results to source files."))
     if len(paths) > 1 and symbols:

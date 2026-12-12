@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 
 from model import SYMBOL, applies, relative, section_values
-from store import load, path_matches, read_source, require_clean, topology
+from store import excludes_current_symbol, load, path_matches, read_source, require_clean, topology
 
 
 HAN = r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]"
@@ -67,14 +67,16 @@ class Hit:
         return row
 
 
-def matches_scope(record, paths, symbols):
+def matches_scope(record, paths, symbols, current=None):
     filters = record.data.get("symbols", [])
     for target in record.data["applies_to"]:
         if SYMBOL.fullmatch(target):
             if target in symbols:
                 return True
         elif (len(paths) > 1 or not filters or not symbols or symbols.intersection(filters)) and any(
-                path_matches(applies(target), path) for path in paths):
+                path_matches(applies(target), path) and
+                (len(paths) > 1 or current is None or not excludes_current_symbol(current, path, symbols))
+                for path in paths):
             return True
     return False
 
@@ -119,10 +121,10 @@ def collect(project, paths, query, as_of, use_applies, use_supersedes, include_v
         prose = " ".join(content.values())
         text = " ".join([record.data["title"], *record.data["tags"], prose])
         score = len(terms & words(text))
-        scope = use_applies and matches_scope(record, paths, symbols)
+        end = terminal(record.id, successors, resolved) if use_supersedes else record.id
+        scope = use_applies and matches_scope(record, paths, symbols, records[end])
         if not (score or scope):
             continue
-        end = terminal(record.id, successors, resolved) if use_supersedes else record.id
         hit = hits.setdefault(end, Hit(records[end]))
         hit.score = max(hit.score, score)
         hit.path_hit |= scope

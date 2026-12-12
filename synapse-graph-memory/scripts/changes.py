@@ -47,12 +47,14 @@ def changed_paths(project, base):
 def normalize(project, paths, symbols, base):
     if base is not None and paths:
         raise ValueError("--base and --paths are mutually exclusive")
-    if base is not None or not (paths or symbols):
+    from_git = base is not None or not (paths or symbols)
+    if from_git:
         paths = changed_paths(project, base)
     normalized = set()
     for path in paths:
         value = relative(path)
-        if value.endswith("/") or local_file(project, value).is_dir():
+        file = local_file(project, value)
+        if value.endswith("/") or (not from_git and file.is_dir()):
             raise ValueError(f"expected a changed file: {path!r}")
         normalized.add(value)
     for symbol in symbols:

@@ -102,6 +102,9 @@ class ImpactTests(unittest.TestCase):
                       supersedes=["rec_before"])
         unrelated = self.plan("--paths", "src/pay.ts", "--symbols", "module:receipt")
         self.assertFalse(unrelated["decisions"])
+        recalled = invoke(self.project, "recall", "--paths", "src/pay.ts", "--query", "module:receipt")
+        self.assertEqual(recalled.returncode, 0, recalled.stderr)
+        self.assertFalse(recalled.stdout)
         renamed = self.plan("--paths", "src/old.ts")
         self.assertEqual(renamed["decisions"][0]["id"], "rec_after")
 
@@ -143,3 +146,14 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(self.plan()["paths"], p["paths"])
         invalid = invoke(self.project, "impact", "--base", "--bad")
         self.assertNotEqual(invalid.returncode, 0)
+
+    def test_git_file_to_directory_keeps_the_old_path(self):
+        self.git("init", "-q")
+        original = self.file("module")
+        self.git("add", "module")
+        self.git("commit", "-qm", "baseline")
+        original.unlink()
+        self.file("module/index.js")
+        plan = self.plan()
+        self.assertEqual(plan["paths"], ["module", "module/index.js"])
+        self.assertIn({"code": "source_deleted", "path": "module"}, plan["gaps"])

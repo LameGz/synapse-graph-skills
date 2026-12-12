@@ -191,6 +191,18 @@ class IntegrityTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertEqual(section_values(load(self.project)[0]["rec_a"].body), expected)
 
+    def test_complete_inline_replacement_can_retire_an_adr_pointer(self):
+        (self.project / "adr.md").write_text("## Policy\n\nApproved.", encoding="utf-8")
+        remember(self.project, fields("rec_doc", source_doc="adr.md#Policy"), "")
+        args = ("remember", "--id", "rec_doc", "--replace", "--rule", "Inline",
+                "--why", "Review", "--verify", "Check", "--evidence", EVIDENCE)
+        self.assertNotEqual(invoke(self.project, *args, "--from-doc", "adr.md#Policy").returncode, 0)
+        run = invoke(self.project, *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        record = load(self.project)[0]["rec_doc"]
+        self.assertNotIn("source_doc", record.data)
+        self.assertEqual(dict(section_values(record.body))["Rule"], "Inline")
+
     def test_partial_notes_cannot_hide_invalid_edits_or_bypass_card_validation(self):
         (self.project / "adr.md").write_text("## Policy\n\nKeep.", encoding="utf-8")
         notes = "\n## Why\n\nReason\n\n## Verify\n\nTest\n"
