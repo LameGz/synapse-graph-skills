@@ -32,8 +32,7 @@ def objects(data, key, fields):
 
 
 def label(value):
-    return (isinstance(value, str) and bool(value.strip()) and value.isprintable()
-            and not any(0xD800 <= ord(c) <= 0xDFFF for c in value))
+    return isinstance(value, str) and bool(value.strip()) and value.isprintable()
 
 
 def catalog(project):
@@ -143,6 +142,8 @@ def outcomes(plan, receipt):
         raise ValueError("results require a plan_id")
     if receipt["plan_id"] != plan["plan_id"]:
         plan["gaps"].append(dict(code="stale_results"))
+        return observed
+    if not plan["paths"] and plan["symbols"]:
         return observed
     for row in rows:
         key = row.get("check"), row.get("environment")

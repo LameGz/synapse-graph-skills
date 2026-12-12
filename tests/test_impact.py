@@ -80,6 +80,13 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual([d["id"] for d in p["decisions"]], ["rec_one", "rec_two"])
         self.assertIn("ambiguous_symbols", {g["code"] for g in p["gaps"]})
 
+    def test_record_cannot_accidentally_pair_symbols_with_unrelated_files(self):
+        write_fixture(self.project, "rec_cross", applies_to=["one.ts", "two.ts"],
+                      symbols=["module:one", "module:two"])
+        invalid = invoke(self.project, "impact", "--paths", "one.ts", "--symbols", "module:two")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn(b"symbols", invalid.stderr)
+
     def test_first_commit_can_be_planned_without_history(self):
         self.git("init", "-q")
         self.file("staged.py")
@@ -88,6 +95,15 @@ class ImpactTests(unittest.TestCase):
         p = self.plan("--history", "5")
         self.assertEqual(p["paths"], ["pending.py", "staged.py"])
         self.assertFalse(p["candidates"])
+
+    def test_current_symbol_filter_wins_over_a_retired_broad_scope(self):
+        write_fixture(self.project, "rec_before", applies_to=["src/"])
+        write_fixture(self.project, "rec_after", applies_to=["src/pay.ts"], symbols=["module:price"],
+                      supersedes=["rec_before"])
+        unrelated = self.plan("--paths", "src/pay.ts", "--symbols", "module:receipt")
+        self.assertFalse(unrelated["decisions"])
+        renamed = self.plan("--paths", "src/old.ts")
+        self.assertEqual(renamed["decisions"][0]["id"], "rec_after")
 
     def test_recall_opt_in_and_chinese_symbol_boundaries(self):
         write_fixture(self.project, "rec_one", applies_to=["config:RATE"])

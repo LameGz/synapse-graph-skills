@@ -32,7 +32,14 @@ def traces(records, successors, paths, symbols):
             chain = [record.id]
             while chain[-1] in successors:
                 chain.append(successors[chain[-1]])
+            current = records[chain[-1]].data
+            filters = current.get("symbols", [])
             for hit in hits:
+                # A broad retired path must not override today's narrower symbol scope.
+                if (len(paths) == 1 and symbols and filters and "path" in hit
+                        and not symbols.intersection(filters)
+                        and path_matches(applies(current["applies_to"][0]), hit["path"])):
+                    continue
                 yield dict(hit, chain=chain)
 
 
@@ -53,6 +60,8 @@ def impact(project, paths, symbols, as_of, *, base=None, history=0, receipt=None
         matches[match["chain"][-1]].append(match)
 
     gaps = [dict(code="unmapped_path", path=p) for p in paths if p not in covered_paths]
+    if not paths and symbols:
+        gaps.append(dict(code="source_unbound", reason="Supply changed paths to bind results to source files."))
     if len(paths) > 1 and symbols:
         gaps.append(dict(code="ambiguous_symbols", reason="Use one file per query to narrow by symbol."))
     gaps.extend(dict(code="unmapped_symbol", symbol=s) for s in symbols if s not in covered_symbols)

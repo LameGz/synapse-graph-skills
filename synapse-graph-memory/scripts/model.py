@@ -227,8 +227,10 @@ def validate(record):
                 raise ValueError("duplicate check ID")
         except ValueError as error:
             raise Invalid(record.issue("format", f"{field}: {error}", field)) from error
-    if data.get("symbols") and not any(not SYMBOL.fullmatch(t) for t in data.get("applies_to", [])):
-        raise Invalid(record.issue("format", "symbols must narrow a path in applies_to", "symbols"))
+    if data.get("symbols"):
+        scopes = data.get("applies_to", [])
+        if len(scopes) != 1 or SYMBOL.fullmatch(scopes[0]):
+            raise Invalid(record.issue("format", "symbols must narrow exactly one path pattern", "symbols"))
     if record.published and not data["evidence"]:
         raise Invalid(record.issue("format", "published records require evidence", "evidence"))
     if len(record.body.removesuffix("\n").split("\n")) > 30:

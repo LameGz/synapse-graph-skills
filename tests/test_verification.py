@@ -66,6 +66,17 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(p["state"], "open")
             self.assertIn("stale_results", {g["code"] for g in p["gaps"]})
 
+    def test_pure_symbol_query_cannot_certify_changed_source(self):
+        write_fixture(self.project, "rec_symbol", applies_to=["policy.py", "config:RATE"], verified_by=["paths"])
+        args = ("impact", "--symbols", "config:RATE")
+        plan = json.loads(invoke(self.project, *args).stdout)
+        report = dict(self.receipt(), plan_id=plan["plan_id"])
+        self.src.write_bytes(b"edited")
+        result = invoke(self.project, *args, "--results", "-", data=json.dumps(report).encode())
+        checked = json.loads(result.stdout)
+        self.assertEqual(checked["state"], "open")
+        self.assertIn("source_unbound", {gap["code"] for gap in checked["gaps"]})
+
     def test_invalid_receipts_fail_closed(self):
         report = self.receipt()
         row = report["results"][0]
