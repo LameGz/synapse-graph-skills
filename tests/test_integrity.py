@@ -174,6 +174,39 @@ class IntegrityTests(unittest.TestCase):
             self.assertEqual(record.data["evidence"], data["evidence"])
             self.assertEqual(record.data["source_doc"], pointer)
 
+    def test_partial_source_note_edits_keep_the_other_section(self):
+        (self.project / "adr.md").write_text("## Policy\n\nKeep.\n\n## Other\n\nChange.", encoding="utf-8")
+        command = ("remember", "--id", "rec_a")
+        source = ("--from-doc", "adr.md#Policy")
+        original = "Test original.\n\n~~~md\n## Why\n~~~"
+        created = invoke(self.project, *command, "--title", "ADR", *source, "--why", "Reason", "--verify", original)
+        self.assertEqual(created.returncode, 0, created.stderr)
+        for args, expected in (
+            (("--why", "Changed"), [("Why", "Changed"), ("Verify", original)]),
+            ((*source, "--verify", "New test"), [("Why", "Changed"), ("Verify", "New test")]),
+            (("--from-doc", "adr.md#Other", "--why", "Other reason"), [("Why", "Other reason")]),
+        ):
+            with self.subTest(args=args):
+                run = invoke(self.project, *command, "--replace", *args)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(section_values(load(self.project)[0]["rec_a"].body), expected)
+
+    def test_partial_notes_cannot_hide_invalid_edits_or_bypass_card_validation(self):
+        (self.project / "adr.md").write_text("## Policy\n\nKeep.", encoding="utf-8")
+        notes = "\n## Why\n\nReason\n\n## Verify\n\nTest\n"
+        data = fields("rec_doc", source_doc="adr.md#Policy")
+        remember(self.project, data, notes)
+        path = record_path(self.project, "rec_doc")
+        before = path.read_bytes()
+        for section in ("## Why\n\nDuplicate", "## Unknown\n\nExtra", "~~~md", "Row\n" * 24):
+            with self.subTest(section=section):
+                with self.assertRaises(Invalid):
+                    remember(self.project, {"id": "rec_doc"}, f"\n## Why\n\nChanged\n\n{section}\n", replace=True)
+                self.assertEqual(path.read_bytes(), before)
+        remember(self.project, fields("rec_card"), BODY)
+        with self.assertRaises(Invalid):
+            remember(self.project, {"id": "rec_card"}, "\n## Why\n\nChanged\n", replace=True)
+
     def test_linked_evidence_is_checked_before_publication(self):
         (self.outside / "proof.md").write_text("## Decision\n\nDone.", encoding="utf-8")
         link_directory(self.project / "docs", self.outside)

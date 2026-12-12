@@ -13,7 +13,7 @@ from functools import cache
 from pathlib import Path
 
 from model import ID, SYMBOL, Invalid, Issue, Record, applies, evidence_path, local_file
-from model import parse, serialize, source_rule, utc_today, validate
+from model import parse, section_values, serialize, source_rule, utc_today, validate
 from verification import catalog_issues, validate_links
 
 
@@ -188,6 +188,20 @@ def atomic_write(path, content, *, replace=False):
             temp.unlink(missing_ok=True)
 
 
+def merge_source_notes(old, candidate):
+    """Merge a validated single-note edit without discarding its sibling."""
+    changes = section_values(candidate.body)
+    if len(changes) != 1:
+        return
+    notes = dict(section_values(old.body))
+    notes.update(changes)
+    if len(notes) == 2:
+        candidate.body = f"\n## Why\n\n{notes['Why']}\n\n## Verify\n\n{notes['Verify']}\n"
+        validate(candidate)
+        if dict(section_values(candidate.body)) != notes:
+            raise Invalid(candidate.issue("format", "an unclosed fence or comment hides a source note", "_body"))
+
+
 def remember(project, fields, body, replace=False):
     record_id = fields.get("id")
     if not isinstance(record_id, str) or not ID.fullmatch(record_id):
@@ -214,6 +228,8 @@ def remember(project, fields, body, replace=False):
         if pointer and isinstance(data["evidence"], list) and pointer not in data["evidence"]:
             data["evidence"] = [*data["evidence"], pointer]
         candidate = validate(Record(data, body, relpath, {}))
+        if old and pointer and pointer == old.data.get("source_doc") and body != old.body:
+            merge_source_notes(old, candidate)
         if old and old.published:
             if not candidate.published or set(old.data["supersedes"]) - set(data["supersedes"]):
                 raise ValueError(f"{record_id}: a published record cannot return to draft or remove supersedes edges")
@@ -226,7 +242,7 @@ def remember(project, fields, body, replace=False):
             issues.extend(evidence_issues(project, candidate))
         require_clean(issues)
         validate_links(project, candidate)
-        if old and old.data == data and old.body == body:
+        if old and old.data == data and old.body == candidate.body:
             return
         data["updated"] = today
         content = serialize(candidate)
