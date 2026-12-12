@@ -1,16 +1,6 @@
-# Synapse 变更影响与验证记忆 Implementation Plan
+# Synapse 变更影响与验证记忆实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
-**Goal:** 为大型项目给出可解释的影响与验证清单，核对不同环境的结果，保留未知项。
-
-**Architecture:** Git 中的 Markdown 记录是约束来源，声明式目录描述如何验证。只读规划器从变更追到现行规则，再合并验证项；实际结果作为显式输入单独核对。
-
-**Tech Stack:** Python 3.10+ 标准库、Git、unittest、Markdown、JSON、GitHub Actions。
-
----
-
-基线为 `1050219`。详见[设计约定](../specs/2026-12-12-synapse-impact-design.md)。以下核心路径均相对 `synapse-graph-memory/scripts/`。先用失败断言确认缺陷，再按依赖关系实施和回归。提交仅保存在本地。
+基线为 `1050219`。详见[设计约定](../specs/2026-12-12-synapse-impact-design.md)。以下核心路径均相对 `synapse-graph-memory/scripts/`。先用失败断言确认缺陷，再按依赖关系实施和回归。
 
 ## 目标与取舍
 
@@ -23,7 +13,7 @@
 | `impact` | 项目文件、精确符号或 Git 差异，可选外部结果 | 返回完整决策链、验证项、候选、环境与缺口。只读 |
 | `check` | 项目记录、源文档、验证目录和测试文件 | 返回带文件位置的诊断。只读 |
 
-实际数据格式与复现命令见[使用与协议](../../impact.md)。下面五个阶段已在本地实施。后续跨仓库试验和远程发布尚未执行。
+实际数据格式与复现命令见[使用与协议](../../impact.md)。五个阶段均已实施。[长任务实测](../../benchmark.md)覆盖一个合成项目，后续跨仓库试验见下文。
 
 ## 实施顺序与验收
 
@@ -70,7 +60,7 @@ git diff --check
 
 ## 本地验收记录
 
-本地分支为 `codex/synapse-impact-graph`。运行时与分发测试收敛到 `8180d46`。原工作区的旧版、宿主设置和发行博客未修改。以下记录以 Windows 本机为限。
+以下记录来自重构期间的 Windows 本机验收。各平台的最新结果见 [GitHub Actions](https://github.com/LameGz/synapse-graph-skills/actions/workflows/test.yml)。
 
 | 检查 | 结果与边界 |
 | --- | --- |

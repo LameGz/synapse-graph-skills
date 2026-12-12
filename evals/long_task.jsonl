@@ -1,0 +1,54 @@
+{"step":20,"case":"direct","failed":["tests/test_tax.py"],"codegraph":["tests/test_tax.py"],"synapse":[]}
+{"step":20,"case":"chain","failed":["tests/test_balance.py","tests/test_checkout.py"],"codegraph":["tests/test_balance.py","tests/test_checkout.py"],"synapse":[]}
+{"step":20,"case":"mapped","failed":["tests/test_freight.py","tests/test_remote.py"],"codegraph":["tests/test_freight.py","tests/test_remote.py"],"synapse":["tests/test_remote.py"]}
+{"step":20,"case":"amount","failed":["tests/test_money.py"],"codegraph":["tests/test_money.py"],"synapse":["tests/test_money.py"]}
+{"step":20,"case":"receipt","failed":["tests/test_paper.py"],"codegraph":["tests/test_paper.py"],"synapse":["tests/test_paper.py"]}
+{"step":20,"case":"cli","failed":["tests/test_clearing.py"],"codegraph":[],"synapse":["tests/test_clearing.py"]}
+{"step":20,"case":"retry","failed":["tests/test_worker_1.py"],"codegraph":[],"synapse":["tests/test_worker_1.py"]}
+{"step":20,"case":"ticket","failed":["tests/test_client_1.py"],"codegraph":["tests/test_client_1.py"],"synapse":["tests/test_client_1.py"]}
+{"step":20,"case":"unknown","failed":["tests/test_partner.py"],"codegraph":[],"synapse":[]}
+{"step":20,"case":"negative","failed":[],"codegraph":[],"synapse":[]}
+{"step":40,"case":"direct","failed":["tests/test_tax.py"],"codegraph":["tests/test_tax.py"],"synapse":[]}
+{"step":40,"case":"chain","failed":["tests/test_balance.py","tests/test_checkout.py"],"codegraph":["tests/test_balance.py","tests/test_checkout.py"],"synapse":[]}
+{"step":40,"case":"mapped","failed":["tests/test_freight.py","tests/test_remote.py"],"codegraph":["tests/test_freight.py","tests/test_remote.py"],"synapse":["tests/test_remote.py"]}
+{"step":40,"case":"amount","failed":["tests/test_money.py"],"codegraph":["tests/test_money.py"],"synapse":["tests/test_money.py"]}
+{"step":40,"case":"receipt","failed":["tests/test_paper.py"],"codegraph":["tests/test_paper.py"],"synapse":["tests/test_paper.py"]}
+{"step":40,"case":"cli","failed":["tests/test_clearing.py"],"codegraph":[],"synapse":["tests/test_clearing.py"]}
+{"step":40,"case":"retry","failed":["tests/test_worker_2.py"],"codegraph":[],"synapse":["tests/test_worker_2.py"]}
+{"step":40,"case":"ticket","failed":["tests/test_client_2.py"],"codegraph":["tests/test_client_2.py"],"synapse":["tests/test_client_2.py"]}
+{"step":40,"case":"unknown","failed":["tests/test_partner.py"],"codegraph":[],"synapse":[]}
+{"step":40,"case":"negative","failed":[],"codegraph":[],"synapse":[]}
+{"step":60,"case":"direct","failed":["tests/test_tax.py"],"codegraph":["tests/test_tax.py"],"synapse":[]}
+{"step":60,"case":"chain","failed":["tests/test_balance.py","tests/test_checkout.py"],"codegraph":["tests/test_balance.py","tests/test_checkout.py"],"synapse":[]}
+{"step":60,"case":"mapped","failed":["tests/test_freight.py","tests/test_remote.py"],"codegraph":["tests/test_freight.py","tests/test_remote.py"],"synapse":["tests/test_remote.py"]}
+{"step":60,"case":"amount","failed":["tests/test_money.py"],"codegraph":["tests/test_money.py"],"synapse":["tests/test_money.py"]}
+{"step":60,"case":"receipt","failed":["tests/test_paper.py"],"codegraph":["tests/test_paper.py"],"synapse":["tests/test_paper.py"]}
+{"step":60,"case":"cli","failed":["tests/test_clearing.py"],"codegraph":[],"synapse":["tests/test_clearing.py"]}
+{"step":60,"case":"retry","failed":["tests/test_worker_3.py"],"codegraph":[],"synapse":["tests/test_worker_3.py"]}
+{"step":60,"case":"ticket","failed":["tests/test_client_3.py"],"codegraph":["tests/test_client_3.py"],"synapse":["tests/test_client_3.py"]}
+{"step":60,"case":"unknown","failed":["tests/test_partner.py"],"codegraph":[],"synapse":[]}
+{"step":60,"case":"negative","failed":[],"codegraph":[],"synapse":[]}
+{"step":20,"kind":"scope","question":"src/refund.py module:refund_amount","target":"rec_amount","synapse":"rec_amount","mem0":"rec_amount"}
+{"step":20,"kind":"scope","question":"src/refund.py module:receipt_id","target":"rec_receipt","synapse":"rec_receipt","mem0":"rec_receipt"}
+{"step":20,"kind":"scope","question":"src/exporter.py module:encode_row","target":"rec_export","synapse":"rec_export","mem0":"rec_export"}
+{"step":20,"kind":"key","question":"config:REPLAY_LIMIT","target":"rec_relay_1","synapse":"rec_relay_1","mem0":"rec_relay_1"}
+{"step":20,"kind":"key","question":"contract:TICKET_TAG","target":"rec_ticket_1","synapse":"rec_ticket_1","mem0":"rec_ticket_1"}
+{"step":20,"kind":"paraphrase","question":"退给顾客的钱，零头要逐笔算还是把整张单子加起来算？","target":"rec_amount","synapse":null,"mem0":"rec_amount"}
+{"step":20,"kind":"paraphrase","question":"往外发的数据里，数字前面缺的位数要用什么填？","target":"rec_export","synapse":"rec_limit_03","mem0":"rec_amount"}
+{"step":20,"kind":"paraphrase","question":"寄往偏远地区的包裹，刚好卡在起算重量时怎么归类？","target":"rec_zone","synapse":"rec_limit_04","mem0":"rec_zone"}
+{"step":40,"kind":"scope","question":"src/refund.py module:refund_amount","target":"rec_amount","synapse":"rec_amount","mem0":"rec_amount"}
+{"step":40,"kind":"scope","question":"src/refund.py module:receipt_id","target":"rec_receipt","synapse":"rec_receipt","mem0":"rec_receipt"}
+{"step":40,"kind":"scope","question":"src/exporter.py module:encode_row","target":"rec_export","synapse":"rec_export","mem0":"rec_export"}
+{"step":40,"kind":"key","question":"config:REPLAY_LIMIT","target":"rec_relay_2","synapse":"rec_relay_2","mem0":"rec_relay_1"}
+{"step":40,"kind":"key","question":"contract:TICKET_TAG","target":"rec_ticket_2","synapse":"rec_ticket_2","mem0":"rec_ticket_1"}
+{"step":40,"kind":"paraphrase","question":"退给顾客的钱，零头要逐笔算还是把整张单子加起来算？","target":"rec_amount","synapse":null,"mem0":"rec_limit_20"}
+{"step":40,"kind":"paraphrase","question":"往外发的数据里，数字前面缺的位数要用什么填？","target":"rec_export","synapse":"rec_limit_03","mem0":"rec_limit_26"}
+{"step":40,"kind":"paraphrase","question":"寄往偏远地区的包裹，刚好卡在起算重量时怎么归类？","target":"rec_zone","synapse":"rec_limit_04","mem0":"rec_zone"}
+{"step":60,"kind":"scope","question":"src/refund.py module:refund_amount","target":"rec_amount","synapse":"rec_amount","mem0":"rec_amount"}
+{"step":60,"kind":"scope","question":"src/refund.py module:receipt_id","target":"rec_receipt","synapse":"rec_receipt","mem0":"rec_receipt"}
+{"step":60,"kind":"scope","question":"src/exporter.py module:encode_row","target":"rec_export","synapse":"rec_export","mem0":"rec_export"}
+{"step":60,"kind":"key","question":"config:REPLAY_LIMIT","target":"rec_relay_3","synapse":"rec_relay_3","mem0":"rec_relay_1"}
+{"step":60,"kind":"key","question":"contract:TICKET_TAG","target":"rec_ticket_3","synapse":"rec_ticket_3","mem0":"rec_ticket_1"}
+{"step":60,"kind":"paraphrase","question":"退给顾客的钱，零头要逐笔算还是把整张单子加起来算？","target":"rec_amount","synapse":null,"mem0":"rec_limit_40"}
+{"step":60,"kind":"paraphrase","question":"往外发的数据里，数字前面缺的位数要用什么填？","target":"rec_export","synapse":"rec_limit_03","mem0":"rec_limit_26"}
+{"step":60,"kind":"paraphrase","question":"寄往偏远地区的包裹，刚好卡在起算重量时怎么归类？","target":"rec_zone","synapse":"rec_limit_04","mem0":"rec_zone"}

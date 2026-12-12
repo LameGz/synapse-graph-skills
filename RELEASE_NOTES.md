@@ -1,6 +1,10 @@
 # Synapse Graph Memory release notes
 
-## Change impact and verification (local preview)
+## Change impact and verification
+
+Synapse now builds a verification plan from project decisions and changed
+files. Start with the [installer walkthrough](README.md#try-it-on-a-real-file)
+or [中文上手指南](docs/impact.md) before migrating existing records.
 
 - Use `impact` to trace a file, symbol or Git change to current decisions,
   named checks, required environments and unresolved risks. Keep full CI.
