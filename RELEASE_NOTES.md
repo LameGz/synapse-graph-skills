@@ -1,6 +1,28 @@
-# Synapse MVG release notes
+# Synapse Graph Memory release notes
 
-This release replaces the previous Synapse runtime with a Python 3.10+
+## Change impact and verification (local preview)
+
+- Use `impact` to trace a file, symbol or Git change to current decisions,
+  named checks, required environments and unresolved risks. Keep full CI.
+- `recall --include-verify` includes verification notes when they fit.
+  Full impact plans have no recall byte limit.
+- Upgrade readers and host instructions first. Existing valid MVG records
+  can remain in place. Optional `symbols` and `verified_by` fields need the
+  new reader. Check in the project catalog before publishing linked checks.
+- Run `check` and repair ambiguous sources, unknown sections, missing
+  evidence, linked storage, noncanonical filenames and dangling references.
+  Move nested rule headings to level three. Do not publish two Rule sources.
+- `--replace` needs an existing ID. Omitted status, scope and expiry are
+  preserved. Reaffirm published `supersedes` links explicitly.
+- The distribution now includes its installer and examples. Reinstall
+  host instructions from the retained skill location. Run at project root.
+- Back up untracked notes first. For rollback, restore the matching
+  records, catalog, host blocks and package from before migration.
+  Preserve subsequent decisions separately for review.
+
+## Earlier MVG migration from v1.x
+
+The MVG release replaced the previous Synapse runtime with a Python 3.10+
 standard-library skill. It removes the Daily Note, Init, and Timeline skills and
 the automatic recording, MAP, SQLite, background processes, and synchronous
 hooks. The four host adapters install declarative rules.
