@@ -23,6 +23,7 @@ jobs:
           globs: |
             README.md
             README.zh-CN.md
+            README.en.md
             RELEASE_NOTES.md
             docs/**/*.md
             .synapse/records/*.md

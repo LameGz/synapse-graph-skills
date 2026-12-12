@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Synapse · README</title>
+<style>
+  /* Artboards use CSS pixels. render_readme.py exports them at 2x. */
+  * { box-sizing: border-box; }
+  :root {
+    --ink: #0f172a; --muted: #475569; --line: #cbd5e1; --teal: #0f766e;
+    --mint: #ccfbf1; --blue: #2563eb; --amber: #d97706; --paper: #f8fafc;
+  }
+  body { margin: 0; color: var(--ink); font: 500 18px/1.4 "Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif; }
+  h1,h2,h3,p { margin: 0; }
+  code { font: 16px/1.4 "Cascadia Mono",Consolas,monospace; }
+  section { position: relative; width: 1280px; background: var(--paper); isolation: isolate; overflow: hidden; }
+  section::before { content: ""; position: absolute; inset: 20px; background: white; border: 1px solid #dfe7ef; border-radius: 18px; z-index: -1; }
+  section > * { position: absolute; }
+  .wires { inset: 0; z-index: -1; fill: none; stroke-width: 2.4; }
+  .tag { display: inline-flex; align-items: center; gap: 9px; padding: 6px 14px; color: var(--teal); background: var(--mint); border-radius: 30px; font-weight: 750; font-size: 15px; letter-spacing: 1.3px; }
+  .block { display: flex; flex-direction: column; justify-content: center; border-radius: 13px; border: 1px solid var(--line); padding: 0 17px; background: var(--paper); }
+  .block b { font-size: 20px; line-height: 1.3; }
+  .block small, .block code { color: var(--muted); margin-top: 5px; font-size: 16px; }
+  .dark { color: white; background: linear-gradient(135deg,#0f172a,#1e293b); border: 0; text-align: center; align-items: center; box-shadow: 0 12px 24px #0f172a21; }
+  .dark small, .dark code { color: #cbd5e1; }
+  .dark em { font: 700 15px/1.2 "Segoe UI",sans-serif; letter-spacing: 1.7px; color: #5eead4; }
+  .teal { border-left: 5px solid var(--teal); }
+  .blue { border-left: 5px solid var(--blue); }
+  .amber { border-left: 5px solid var(--amber); }
+  header { left: 56px; right: 56px; top: 46px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #dce5ee; padding-bottom: 19px; }
+  h2 { font-size: 31px; line-height: 1.3; letter-spacing: -.5px; }
+  header small { color: var(--muted); font-size: 17px; }
+  .strip { left: 56px; right: 56px; bottom: 48px; padding: 17px 22px; display: flex; justify-content: space-between; align-items: center; border-radius: 12px; }
+  .strip b { font-size: 19px; }
+  .strip span { font-size: 17px; }
+  #banner { height: 400px; background: radial-gradient(#cad5e1 1px,transparent 1.1px) 0 0/24px 24px,var(--paper); }
+  #banner::before { inset: 24px; box-shadow: 0 8px 24px #0f172a0d; }
+  .hero { left: 68px; top: 76px; width: 412px; white-space: nowrap; }
+  .hero h1 { font-size: 48px; line-height: 1.18; letter-spacing: -1.3px; font-weight: 800; margin: 15px 0 18px; }
+  .hero p { font-size: 20px; line-height: 1.55; color: var(--muted); }
+  .input { left: 508px; width: 205px; height: 82px; }
+  .hub { left: 771px; top: 105px; width: 186px; height: 190px; }
+  .hub b { margin: 8px 0 6px; font-size: 28px; }
+  .out { left: 1014px; height: 95px; width: 208px; }
+  .plan { top: 84px; background: #f0fdfa; border-color: #5eead4; }
+  .gaps { top: 221px; background: #fffbeb; border-color: #fbbf24; }
+  #architecture { height: 618px; }
+  .col { top: 139px; color: var(--muted); font-size: 18px; font-weight: 700; }
+  .source { left: 56px; width: 228px; height: 150px; top: 249px; }
+  .source b { font-size: 23px; margin: 10px 0 4px; }
+  .rule { left: 352px; width: 266px; height: 118px; }
+  .rule code { font-size: 15px; color: var(--teal); margin: 0 0 6px; font-weight: bold; }
+  .rule.blue code { color: var(--blue); }
+  .matrix { left: 696px; top: 131px; width: 528px; }
+  .row { display: grid; grid-template-columns: 200px repeat(3,1fr); align-items:center; text-align:center; }
+  .row > :first-child { text-align: left; }
+  .row:first-child { height: 42px; padding: 0 16px; color: var(--muted); font-weight: 700; font-size: 17px; }
+  .check { margin-top: 10px; border: 1px solid #dbe4ed; border-radius: 13px; height: 88px; padding: 0 15px; }
+  .check code { display: block; color: var(--muted); margin-top: 2px; }
+  .shared { border: 1.5px solid #5eead4; background: #f0fdfa; }
+  .state { justify-self: center; font: bold 22px/36px "Segoe UI Symbol",sans-serif; width: 36px; height: 36px; border-radius: 50%; color: #94a3b8; }
+  .passed { color: var(--teal); background: var(--mint); }
+  .skipped { color: #92400e; background: #fef3c7; width: 77px; border-radius: 20px; font: bold 16px/36px "Segoe UI","Microsoft YaHei",sans-serif; }
+  #architecture .strip { background: #fffbeb; border: 1px dashed #e7a532; color: #92400e; }
+  #benchmark { height: 566px; }
+  .scores { top: 145px; left: 56px; width: 612px; }
+  .retrieval { top: 145px; left: 712px; border-left: 1px solid #dae3ec; width: 512px; padding-left: 42px; }
+  h3 { font-size: 23px; line-height: 1.35; }
+  .series { margin-top: 24px; }
+  .label { display: flex; justify-content: space-between; align-items: baseline; font-size: 19px; font-weight: 650; }
+  .label b { font-size: 21px; font-variant-numeric: tabular-nums; }
+  .bar { display: flex; gap: 3px; height: 17px; margin-top: 8px; }
+  .bar i { flex: 1; border-radius: 3px; background: #e2e8f0; }
+  .bar .hit { background: var(--color); }
+  table { border-collapse: collapse; width: 100%; margin-top: 17px; }
+  td, th { font-size: 18px; text-align:center; border-bottom: 1px solid #e2e8f0; padding: 12px 4px; font-variant-numeric: tabular-nums; }
+  th { color: var(--muted); font-size: 16px; }
+  td { font-weight: 650; }
+  tr > :first-child { text-align:left; padding-left: 0; }
+  tr:last-child td { color: var(--teal); border: 0; }
+  #benchmark .strip { color: var(--teal); background: #f0fdfa; border: 1px solid #99f6e4; }
+  :lang(en) .hero h1 { font-size: 44px; }
+  :lang(en) .hero p { font-size: 19px; }
+  :lang(en) .block b { font-size: 19px; }
+  :lang(en) .hub b { font-size: 23px; }
+  :lang(en) .block small { font-size: 16px; }
+  :lang(en) .strip span { font-size: 16px; }
+</style>
+
+<body>
+<section id="banner">
+  <div class="hero">
+    <div class="tag">
+      <svg width="23" height="19" viewBox="0 0 23 19" fill="#0f766e">
+        <path d="M4 10L18 4M4 10L18 16" stroke="#0f766e" stroke-width="2"/>
+        <circle cx="4" cy="10" r="3.5"/><circle cx="18" cy="4" r="3.5"/><circle cx="18" cy="16" r="3.5"/>
+      </svg>
+      SYNAPSE · GRAPH MEMORY
+    </div>
+    <h1><span data-en="Which tests does">改了这段代码，</span><br><span data-en="this change need?">该跑哪些测试？</span></h1>
+    <p><span data-en="Help coding agents trace decisions">让编程智能体记住项目里的约定，</span><br><span data-en="to tests and spot gaps in the results.">提醒你哪些场景还没测到。</span></p>
+  </div>
+  <svg class="wires" viewBox="0 0 1280 400" width="1280" height="400">
+    <defs>
+      <marker id="in" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M1 1L7 4L1 7Z" fill="#94a3b8"/></marker>
+      <marker id="out" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M1 1L7 4L1 7Z" fill="#0f766e"/></marker>
+    </defs>
+    <g stroke="#94a3b8" marker-end="url(#in)">
+      <path d="M713 96 C746 96 733 154 770 154"/><path d="M713 200H770"/><path d="M713 304 C746 304 733 246 770 246"/>
+    </g>
+    <g stroke="#0f766e" marker-end="url(#out)">
+      <path d="M957 171 C981 171 982 131 1013 131"/><path d="M957 229 C981 229 982 269 1013 269"/>
+    </g>
+  </svg>
+  <div class="block input teal" style="top:55px"><b data-en="Code change">代码改动</b><small data-en="Git diff · file · symbol">Git 变更 · 文件 · 符号</small></div>
+  <div class="block input blue" style="top:159px"><b data-en="Decisions">项目决策</b><code>.synapse/records/</code></div>
+  <div class="block input amber" style="top:263px"><b data-en="Check catalog">验证清单</b><code>checks.json</code></div>
+  <div class="block dark hub">
+    <em>SYNAPSE</em><b data-en="Graph memory">图记忆</b>
+    <small><span data-en="Follow old rules">沿着历史决策</span><br><span data-en="to current checks">找到现行要求</span></small>
+  </div>
+  <div class="block out plan"><b data-en="Test plan">该跑哪些测试</b><small data-en="Tests and platforms">测试位置 · 必测环境</small></div>
+  <div class="block out gaps"><b data-en="Open checks">还缺哪些结果</b><small data-en="Missing, failed, skipped">缺失 · 失败 · 跳过</small></div>
+</section>
+
+<section id="architecture">
+  <header>
+    <h2 data-en="One installer change, seven results to check">改一个安装器，为什么要核对七项结果？</h2>
+    <span class="tag" data-en="SIMULATED REPORTS">模拟测试报告</span>
+  </header>
+  <svg class="wires" viewBox="0 0 1280 618" width="1280" height="618">
+    <defs>
+      <marker id="grey" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L6 3.5L0 7Z" fill="#64748b"/></marker>
+      <marker id="green" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L6 3.5L0 7Z" fill="#0f766e"/></marker>
+      <marker id="blue" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L6 3.5L0 7Z" fill="#2563eb"/></marker>
+    </defs>
+    <g stroke="#64748b" marker-end="url(#grey)">
+      <path d="M284 304 C320 304 305 249 351 249"/><path d="M284 344 C320 344 305 399 351 399"/>
+    </g>
+    <g stroke="#0f766e" marker-end="url(#green)">
+      <path d="M618 227H695"/><path d="M618 269 C653 269 652 311 695 311"/>
+    </g>
+    <g stroke="#2563eb" marker-end="url(#blue)">
+      <path d="M618 379 C653 379 652 339 695 339"/><path d="M618 423H695"/>
+    </g>
+  </svg>
+  <div class="col" style="left:56px" data-en="01 · Changed file">01 · 改动文件</div>
+  <div class="col" style="left:352px" data-en="02 · Project decisions">02 · 项目决策</div>
+  <div class="block dark source">
+    <em>GIT DIFF</em><b data-en="Host installer">宿主安装脚本</b><code>install_adapter.py</code>
+  </div>
+  <div class="block rule teal" style="top:190px">
+    <code>rec_paths</code><b data-en="Preserve user edits">保留用户指令</b><small data-en="Keep text and line endings">重装时保留原文和换行符</small>
+  </div>
+  <div class="block rule blue" style="top:340px">
+    <code>rec_distribution</code><b data-en="Ship the tested code">分发包与源码一致</b><small data-en="Rebuild and install the ZIP">独立重建，再从包中安装</small>
+  </div>
+  <div class="matrix">
+    <div class="row"><b data-en="03 · Checks">03 · 验证项</b><span>Linux</span><span>macOS</span><span>Windows</span></div>
+    <div class="row check" data-check="host_paths"><div><b data-en="Reinstall on 4 hosts">四种宿主重装</b><code>host_paths</code></div></div>
+    <div class="row check shared" data-check="unpacked"><div><b data-en="Install from ZIP">解压后安装</b><code>unpacked</code></div></div>
+    <div class="row check" data-check="archive"><div><b data-en="Rebuild in isolation">独立重建分发包</b><code>archive</code></div></div>
+  </div>
+  <div class="strip">
+    <b data-en="6 passed · 1 skipped · Plan open">6 项通过，1 项跳过，计划仍为 open</b>
+    <span data-en="Windows reinstall still needs a result, even after the Linux build passed.">Linux 打包通过，仍需补测 Windows 重装。</span>
+  </div>
+</section>
+
+<section id="benchmark">
+  <header>
+    <h2 data-en="60 commits in one synthetic checkout service">60 次提交，看看图记忆补上了哪些漏测</h2>
+    <small data-en="Same probes at commits 20, 40 and 60">同一个模拟项目 · 第 20、40、60 次提交</small>
+  </header>
+  <div class="scores">
+    <h3 data-en="Failing tests selected in advance">实际失败的测试，提前选中了多少？</h3>
+    <div class="series" style="--color:#64748b">
+      <div class="label"><span data-en="CodeGraph · function impact">CodeGraph · 函数依赖</span><b data-score="codegraph"></b></div>
+      <div class="bar"></div>
+    </div>
+    <div class="series" style="--color:#2563eb">
+      <div class="label"><span data-en="Synapse · recorded checks">Synapse · 明确关联的检查</span><b data-score="synapse"></b></div>
+      <div class="bar"></div>
+    </div>
+    <div class="series" style="--color:#0f766e">
+      <div class="label"><span data-en="Union of both test lists">两份测试清单取并集</span><b data-score="union"></b></div>
+      <div class="bar"></div>
+    </div>
+  </div>
+  <div class="retrieval">
+    <h3 data-en="Correct decision ranked first">首条结果是现行决策吗？</h3>
+    <table>
+      <tr><th data-en="Query">提问方式</th><th>Synapse</th><th>Mem0</th></tr>
+      <tr data-kind="scope"><td data-en="File and symbol">文件与符号</td></tr>
+      <tr data-kind="key"><td data-en="Original key">沿用旧键</td></tr>
+      <tr data-kind="paraphrase"><td data-en="Chinese paraphrase">中文改写</td></tr>
+      <tr data-kind="all"><td data-en="Total">合计</td></tr>
+    </table>
+  </div>
+  <div class="strip">
+    <b data-en="6 more hits than CodeGraph alone">比单用 CodeGraph 多找回 6 次</b>
+    <span data-en="Two documented subprocess calls made the difference. Both tools missed a third.">两条已登记的跨进程规则补回了漏测。另一条没有登记，双方都漏了。</span>
+  </div>
+</section>
+</body>
+</html>

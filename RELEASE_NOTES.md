@@ -3,7 +3,7 @@
 ## Change impact and verification
 
 Synapse now builds a verification plan from project decisions and changed
-files. Start with the [installer walkthrough](README.md#try-it-on-a-real-file)
+files. Start with the [installer walkthrough](README.en.md#how-it-works)
 or [中文上手指南](docs/impact.md) before migrating existing records.
 
 - Use `impact` to trace a file, symbol or Git change to current decisions,

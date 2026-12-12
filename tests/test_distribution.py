@@ -222,7 +222,10 @@ class DistributionTests(unittest.TestCase):
     def test_tree_and_line_limits(self):
         root_files = {
             ".gitattributes", ".gitignore", ".markdownlint.json", "LICENSE", "NOTICE",
-            "README.md", "README.zh-CN.md", "RELEASE_NOTES.md", PACKAGE.name,
+            "README.md", "README.zh-CN.md", "README.en.md", "RELEASE_NOTES.md", PACKAGE.name,
+            "scripts/readme.html", "scripts/render_readme.py",
+            *(f"docs/assets/{figure}{suffix}.png" for figure in ("banner", "architecture", "benchmark")
+              for suffix in ("", ".en")),
             "adapters/install_adapter.py", "adapters/hosts/instructions.md",
             "adapters/hosts/cursor.mdc", "scripts/build_dist.py", "evals/tasks.jsonl", "evals/bench.py",
             "evals/impact_bench.py", "evals/long_task.jsonl", "evals/score_long_task.py",
@@ -268,6 +271,20 @@ class DistributionTests(unittest.TestCase):
                     self.assertNotIn((node.module or "").split(".")[0], {"tests", "evals"})
                 elif isinstance(node, ast.Import):
                     self.assertFalse({item.name.split(".")[0] for item in node.names} & {"tests", "evals"})
+
+    def test_readme_illustrations(self):
+        self.assertEqual((ROOT / "README.md").read_bytes(), (ROOT / "README.zh-CN.md").read_bytes())
+        for suffix in ("", ".en"):
+            page = (ROOT / f"README{suffix}.md").read_text(encoding="utf-8")
+            for figure, height in (("banner", 800), ("architecture", 1236), ("benchmark", 1132)):
+                path = f"docs/assets/{figure}{suffix}.png"
+                with self.subTest(path=path):
+                    self.assertIn(f'src="{path}"', page)
+                    with (ROOT / path).open("rb") as image:
+                        header = image.read(24)
+                    self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
+                    self.assertEqual(int.from_bytes(header[16:20], "big"), 2560)
+                    self.assertEqual(int.from_bytes(header[20:24], "big"), height)
 
     def test_json_and_frontmatter_fixtures(self):
         self.assertIsInstance(json.loads((ROOT / ".markdownlint.json").read_bytes()), dict)

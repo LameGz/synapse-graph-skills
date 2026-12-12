@@ -1,6 +1,6 @@
 # Change impact and memory over 60 commits
 
-[English README](../README.md) · [中文首页](../README.zh-CN.md) · [Observations](../evals/long_task.jsonl) · [Scoring code](../evals/score_long_task.py)
+[English README](../README.en.md) · [中文首页](../README.md) · [Observations](../evals/long_task.jsonl) · [Scoring code](../evals/score_long_task.py)
 
 We asked two separate questions. Which tests would fail after a particular change? Which decision is current when a developer asks about a feature by an old name? We repeated the same probes at three points in the history of one synthetic Python checkout service.
 
