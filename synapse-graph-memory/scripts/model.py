@@ -8,14 +8,16 @@ from pathlib import PurePosixPath
 
 
 ID = re.compile(r"rec_[a-z0-9][a-z0-9_-]*")
+CHECK_ID = re.compile(r"[a-z][a-z0-9_-]*")
 SYMBOL = re.compile(r"(?:config|contract|module):[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)*")
 URL = re.compile(r"https?://[^/\s][^\s]*")
 KEY = re.compile(r"([a-z_]+):(?: (.*))?")
 REQUIRED = ("id", "title", "status", "created", "updated", "evidence")
-LISTS = ("evidence", "applies_to", "supersedes", "tags")
+DEFAULT_LISTS = ("applies_to", "supersedes", "tags")
+LISTS = ("evidence", *DEFAULT_LISTS, "verified_by", "symbols")
 FIELDS = (*REQUIRED, "valid_until", *LISTS[1:], "source_doc")
 SECTIONS = ("Rule", "Why", "Verify")
-ATX = re.compile(r" {0,3}(#{1,6})[ \t]+(.+?)\s*")
+ATX = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*")
 SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 FENCE = re.compile(r" {0,3}(~{3,}|\x60{3,})(.*)")
 
@@ -109,7 +111,11 @@ def evidence_path(value):
 
 def local_file(project, path):
     candidate = project / path
-    if not candidate.resolve().is_relative_to(project.resolve()):
+    try:
+        resolved = candidate.resolve()
+    except RuntimeError as error:  # Symlink loops on Python 3.10–3.12
+        raise ValueError(f"cannot resolve project path: {path!r}") from error
+    if not resolved.is_relative_to(project.resolve()):
         raise ValueError(f"path leaves the project: {path!r}")
     return candidate
 
@@ -135,11 +141,17 @@ def format_scalar(value):
     return value
 
 
-def headings(lines):
-    """Yield heading position, content start, level and title outside fences."""
+def prose_lines(lines):
+    """Mask fenced code and HTML comment blocks without moving line numbers."""
     fence = ""
-    previous = ""
-    for index, line in enumerate(lines):
+    commented = False
+    for line in lines:
+        if not fence:
+            while commented or line.lstrip().startswith("<!--"):
+                _, end, line = line.partition("-->")
+                commented = not end
+                if commented:
+                    break
         opening = FENCE.fullmatch(line)
         if opening:
             mark, rest = opening.groups()
@@ -147,13 +159,16 @@ def headings(lines):
                 fence = mark
             elif mark.startswith(fence) and not rest.strip():
                 fence = ""
-            previous = ""
-            continue
-        if fence:
-            continue
+        yield "" if opening or fence else line
+
+
+def headings(lines):
+    """Yield heading position, content start, level and title outside fences."""
+    previous = ""
+    for index, line in enumerate(prose_lines(lines)):
         atx = ATX.fullmatch(line)
         if atx:
-            yield index, index + 1, len(atx[1]), re.sub(r"[ \t]+#+$", "", atx[2]).strip()
+            yield index, index + 1, len(atx[1]), re.sub(r"[ \t]+#+$", "", atx[2] or "").strip()
             previous = ""
         elif previous and SETEXT.fullmatch(line):
             yield index - 1, index + 1, 1 if line.lstrip().startswith("=") else 2, previous
@@ -164,12 +179,13 @@ def headings(lines):
 
 def section_values(body):
     lines = body.split("\n")
-    matches = list(headings(lines))
+    matches = [heading for heading in headings(lines) if heading[2] <= 2]
     sections = []
     for index, (start, end, level, name) in enumerate(matches):
-        if level == 2 and name in SECTIONS and ATX.fullmatch(lines[start]):
-            stop = next((line for line, _, depth, _ in matches[index + 1:] if depth <= level), len(lines))
-            sections.append((name, "\n".join(lines[end:stop]).strip("\n")))
+        if level != 2 or name not in SECTIONS or not ATX.fullmatch(lines[start]):
+            raise ValueError(f"unexpected heading {lines[start]!r}, use ### for subsections")
+        stop = matches[index + 1][0] if index + 1 < len(matches) else len(lines)
+        sections.append((name, "\n".join(lines[end:stop]).strip("\n")))
     return sections
 
 
@@ -193,6 +209,10 @@ def validate(record):
                 item.encode("utf-8")
                 if field in ("id", "supersedes") and not ID.fullmatch(item):
                     raise ValueError(f"invalid record ID {item!r}")
+                if field == "verified_by" and not CHECK_ID.fullmatch(item):
+                    raise ValueError(f"invalid check ID {item!r}")
+                if field == "symbols" and not SYMBOL.fullmatch(item):
+                    raise ValueError(f"expected an exact symbol, got {item!r}")
                 if field == "status" and item not in ("draft", "active", "expired"):
                     raise ValueError("expected draft, active or expired")
                 if field in ("created", "updated", "valid_until"):
@@ -203,19 +223,28 @@ def validate(record):
                     doc_pointer(item)
                 if field == "evidence":
                     evidence_path(item)
+            if field == "verified_by" and len(set(items)) != len(items):
+                raise ValueError("duplicate check ID")
         except ValueError as error:
             raise Invalid(record.issue("format", f"{field}: {error}", field)) from error
+    if data.get("symbols") and not any(not SYMBOL.fullmatch(t) for t in data.get("applies_to", [])):
+        raise Invalid(record.issue("format", "symbols must narrow a path in applies_to", "symbols"))
     if record.published and not data["evidence"]:
         raise Invalid(record.issue("format", "published records require evidence", "evidence"))
     if len(record.body.removesuffix("\n").split("\n")) > 30:
         raise Invalid(record.issue("format", "body exceeds 30 lines", "_body"))
-    sections = section_values(record.body)
+    try:
+        sections = section_values(record.body)
+    except ValueError as error:
+        raise Invalid(record.issue("format", str(error), "_body")) from error
     names = [name for name, _ in sections]
+    if "source_doc" in data and "Rule" in names:
+        raise Invalid(record.issue("format", "source_doc and ## Rule are mutually exclusive", "source_doc"))
     expected = [name for name in SECTIONS if "source_doc" not in data or name in names]
     if names != expected or any(not content.strip() for _, content in sections):
         raise Invalid(record.issue("format", "expected nonempty ## Rule, ## Why, ## Verify in order",
                                    "_body"))
-    for field in LISTS:
+    for field in DEFAULT_LISTS:
         data.setdefault(field, [])
     return record
 
@@ -278,9 +307,12 @@ def serialize(record):
     return "\n".join(lines) + "\n" + record.body
 
 
-def source_rule(project, source):
+def source_rule(project, source, *, record_path=None):
     path, name = doc_pointer(source)
-    text = local_file(project, path).read_text(encoding="utf-8-sig")
+    document = local_file(project, path)
+    if record_path is not None and record_path.exists() and document.samefile(record_path):
+        raise ValueError("a record cannot use itself as its source document")
+    text = document.read_text(encoding="utf-8-sig")
     lines = text.splitlines()
     titles = list(headings(lines))
     matches = [index for index, (_, _, _, title) in enumerate(titles) if title == name]
@@ -290,20 +322,12 @@ def source_rule(project, source):
     start = titles[index][1]
     stop = titles[index + 1][0] if index + 1 < len(titles) else len(lines)
     paragraph = []
-    fence = ""
-    for line in lines[start:stop]:
-        opening = FENCE.fullmatch(line)
+    for line in prose_lines(lines[start:stop]):
         block = re.match(r" {0,3}(?:[-*+] |>|[0-9]+[.)] )| {4}|\t", line)
         divider = re.fullmatch(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})", line)
-        if not line.strip() or opening or fence or block or divider:
+        if not line.strip() or block or divider:
             if paragraph:
                 break
-            if opening:
-                mark, rest = opening.groups()
-                if not fence:
-                    fence = mark
-                elif mark.startswith(fence) and not rest.strip():
-                    fence = ""
         else:
             paragraph.append(line)
     if not paragraph:

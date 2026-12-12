@@ -3,6 +3,8 @@
 import errno
 import os
 import re
+import stat
+import sys
 import tempfile
 import time
 from collections import defaultdict
@@ -15,23 +17,57 @@ from model import parse, serialize, source_rule, utc_today, validate
 
 
 RECORDS = Path(".synapse/records")
+LOCK = RECORDS.parent / ".lock"
+EXCLUDED = {".git", ".synapse"}
+
+
+def linked(info):
+    # Python 3.10 has no Path.is_junction(). Reject reparse points before descent.
+    return stat.S_ISLNK(info.st_mode) or (
+        os.name == "nt" and bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT))
+
+
+def plain_entry(path, *, directory=False):
+    """Return False for missing entries and refuse to follow storage aliases."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if linked(info) or not expected(info.st_mode):
+        raise ValueError(f"expected a plain {'directory' if directory else 'file'} without links: {path}")
+    return True
+
+
+def validate_storage(project):
+    """Validate each component in order and report whether records already exist."""
+    if not plain_entry(project / RECORDS.parent, directory=True):
+        return False
+    plain_entry(project / LOCK)
+    return plain_entry(project / RECORDS, directory=True)
+
+
+def open_storage(name, flags):
+    return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
 
 
 def load(project):
     records, issues = {}, []
     directory = project / RECORDS
-    if not directory.exists():
-        return records, issues
     try:
+        if not validate_storage(project):
+            return records, issues
         entries = sorted(directory.iterdir())
-    except OSError as error:
+    except (OSError, ValueError) as error:
         return records, [Issue(RECORDS.as_posix(), 1, "format", str(error))]
     for entry in entries:
-        if not entry.name.endswith(".md"):
+        if not entry.name.lower().endswith(".md"):
             continue
         path = entry.relative_to(project).as_posix()
         try:
-            record = parse(entry.read_bytes().decode("utf-8"), path)
+            plain_entry(entry)
+            with open(entry, "rb", opener=open_storage) as handle:
+                record = parse(handle.read().decode("utf-8"), path)
         except Invalid as error:
             issues.append(error.issue)
             continue
@@ -39,7 +75,7 @@ def load(project):
             line = error.object[:error.start].count(b"\n") + 1
             issues.append(Issue(path, line, "format", str(error)))
             continue
-        except OSError as error:
+        except (OSError, ValueError) as error:
             issues.append(Issue(path, 1, "format", str(error)))
             continue
         if entry.name != f"{record.id}.md":
@@ -107,9 +143,11 @@ def require_clean(issues):
 
 @contextmanager
 def project_lock(project):
-    path = project / ".synapse/.lock"
-    path.parent.mkdir(exist_ok=True)
-    with path.open("a+b") as handle:
+    path = project / LOCK
+    if not plain_entry(path.parent, directory=True):
+        path.parent.mkdir(exist_ok=True)
+    validate_storage(project)
+    with open(path, "a+b", opener=open_storage) as handle:
         if os.name == "nt":
             import msvcrt
 
@@ -130,7 +168,7 @@ def project_lock(project):
         yield
 
 
-def atomic_write(path, content):
+def atomic_write(path, content, *, replace=False):
     temp = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
@@ -138,7 +176,12 @@ def atomic_write(path, content):
             temp = Path(handle.name)
             handle.write(content)
             handle.flush()
-        os.replace(temp, path)
+        if replace:
+            os.replace(temp, path)
+        elif os.name == "nt":
+            os.rename(temp, path)  # Windows rename never overwrites.
+        else:
+            os.link(temp, path)  # Atomically create a name for the finished file.
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
@@ -154,10 +197,21 @@ def remember(project, fields, body, replace=False):
         old = records.get(record_id)
         if old is not None and not replace:
             raise ValueError(f"{record_id} already exists (use --replace)")
+        if old is None and replace:
+            raise ValueError(f"{record_id} does not exist (cannot --replace)")
         relpath = (RECORDS / f"{record_id}.md").as_posix()
         today = utc_today()
-        data = dict(fields, created=old.data["created"] if old else today,
+        data = old.data.copy() if old else {"status": "active", "evidence": []}
+        if old and old.published:
+            # Published predecessor edges must be explicitly reaffirmed.
+            data.pop("supersedes")
+        data.update(fields, created=old.data["created"] if old else today,
                     updated=old.data["updated"] if old else today)
+        pointer = data.get("source_doc")
+        if old and not body and pointer == old.data.get("source_doc"):
+            body = old.body
+        if pointer and isinstance(data["evidence"], list) and pointer not in data["evidence"]:
+            data["evidence"] = [*data["evidence"], pointer]
         candidate = validate(Record(data, body, relpath, {}))
         if old and old.published:
             if not candidate.published or set(old.data["supersedes"]) - set(data["supersedes"]):
@@ -167,22 +221,39 @@ def remember(project, fields, body, replace=False):
         _, issue = read_source(project, candidate)
         if issue:
             issues.append(issue)
+        if candidate.published:
+            issues.extend(evidence_issues(project, candidate))
         require_clean(issues)
         if old and old.data == data and old.body == body:
             return
         data["updated"] = today
+        content = serialize(candidate)
         path = project / relpath
-        path.parent.mkdir(exist_ok=True)
-        atomic_write(path, serialize(candidate))
+        if not validate_storage(project):
+            path.parent.mkdir(exist_ok=True)
+            plain_entry(path.parent, directory=True)
+        if replace and not plain_entry(path):
+            raise ValueError(f"{record_id} disappeared before replacement")
+        atomic_write(path, content, replace=replace)
 
 
 def read_source(project, record):
     if "source_doc" not in record.data:
         return None, None
     try:
-        return source_rule(project, record.data["source_doc"]), None
+        return source_rule(project, record.data["source_doc"], record_path=project / record.path), None
     except (OSError, ValueError) as error:
         return None, record.issue("source_doc_invalid", str(error), "source_doc")
+
+
+def evidence_issues(project, record):
+    for item in record.data["evidence"]:
+        try:
+            path = evidence_path(item)
+            if path is not None and not local_file(project, path).is_file():
+                raise ValueError("file is missing")
+        except (OSError, ValueError) as error:
+            yield record.issue("evidence_missing", f"{item!r}: {error}", "evidence")
 
 
 @cache
@@ -209,10 +280,40 @@ def path_matches(pattern, path):
 
 
 def project_files(project):
-    for directory, subdirs, files in os.walk(project):
-        subdirs[:] = sorted(set(subdirs) - {".git", ".synapse"})
-        for file in sorted(set(files) - {".git", ".synapse"}):
-            yield (Path(directory) / file).relative_to(project).as_posix()
+    pending = [project]
+    while pending:
+        directory = pending.pop()
+        subdirs = []
+        try:
+            with os.scandir(directory) as entries:
+                for entry in sorted(entries, key=lambda e: e.name):
+                    if entry.name in EXCLUDED or (os.name == "nt" and linked(entry.stat(follow_symlinks=False))):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(directory / entry.name)
+                    elif entry.is_file(follow_symlinks=False):
+                        yield (directory / entry.name).relative_to(project).as_posix()
+        except OSError:
+            continue
+        pending.extend(reversed(subdirs))
+
+
+def exact_file(project, pattern):
+    """Look up only the requested path, with the same spelling and exclusions as a walk."""
+    path = project
+    parts = pattern.split("/")
+    try:
+        for i, part in enumerate(parts):
+            if part in EXCLUDED or os.path.splitdrive(part)[0]:
+                return False
+            if sys.platform == "darwin" and part not in os.listdir(path):
+                return False
+            path /= part
+            if not plain_entry(path, directory=i < len(parts) - 1):
+                return False
+        return os.name != "nt" or path.resolve(strict=True).relative_to(project.resolve()).as_posix() == pattern
+    except (OSError, ValueError):
+        return False
 
 
 def check(project, as_of):
@@ -220,27 +321,28 @@ def check(project, as_of):
     successors, graph_issues = topology(records)
     issues.extend(graph_issues)
     files = None
+
+    @cache
+    def matched(item):
+        nonlocal files
+        pattern = applies(item)
+        if "*" not in pattern and not pattern.endswith("/"):
+            return exact_file(project, pattern)
+        if files is None:
+            files = tuple(project_files(project))
+        return any(path_matches(pattern, path) for path in files)
+
     for record in records.values():
         _, issue = read_source(project, record)
         if issue:
             issues.append(issue)
-        for item in record.data["evidence"]:
-            try:
-                path = evidence_path(item)
-                if path is not None and not local_file(project, path).is_file():
-                    raise ValueError("file is missing")
-            except (OSError, ValueError) as error:
-                issues.append(record.issue("evidence_missing", f"{item!r}: {error}", "evidence"))
+        issues.extend(evidence_issues(project, record))
         if record.id in successors or record.data["status"] != "active":
             continue
         if record.expired(as_of):
             issues.append(record.issue("active_overdue", "active terminal is beyond valid_until", "valid_until"))
             continue
         for item in record.data["applies_to"]:
-            if SYMBOL.fullmatch(item):
-                continue
-            if files is None:
-                files = tuple(project_files(project))
-            if not any(path_matches(applies(item), path) for path in files):
+            if not SYMBOL.fullmatch(item) and not matched(item):
                 issues.append(record.issue("applies_to_unmatched", f"no project file matches {item!r}", "applies_to"))
     return sorted(issues)
