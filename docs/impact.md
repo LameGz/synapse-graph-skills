@@ -38,7 +38,7 @@ python ../synapse-graph-memory/scripts/synapse.py impact --paths src/payment/ref
 | `impact --base <ref>` | 当前工作区与指定提交直接比较，包含工作区改动。需要分叉点时先取得 merge base。不能与 `--paths` 合用 |
 | `--symbols module:refundAmount` | 显式符号，区分大小写。只给符号时匹配 `applies_to` 中的独立键。与一个文件组合时，`symbols` 可收窄该文件。多个文件配一组符号时保留文件级匹配并提示 `ambiguous_symbols` |
 | `--history 50` | 最多 500 个最近的第一父链非合并提交。跳过单次超过 50 个路径的改动。按测试文件共同出现次数给出弱线索，不统计因果关系 |
-| `--as-of 2026-06-15` | 默认取当前 UTC 日期。只用于有效期判断，历史回放还须检出当时的文件版本 |
+| `--as-of 2026-06-15` | 默认取当前 UTC 日期。该日期用于有效期判断并计入计划指纹，历史回放还须检出当时的文件版本 |
 | `--format text` | 人读摘要。自动化使用默认 JSON。`recall` 默认最多三行、450 个 UTF-8 字节，`--include-verify` 可加入验证说明。超预算时可能省略整条记录 |
 
 `applies_to` 可写精确文件、末尾带 `/` 的目录、单段内的 `*`、独占路径段的 `**`，以及 `config:`、`module:`、`contract:` 精确键。`symbols` 只能限定一个路径模式。若两个文件各有不同符号，分成两条记录，可以共用 ADR 和验证项。未提供符号时保留文件级建议。静态依赖、反射和运行覆盖率仍需项目工具分析。
