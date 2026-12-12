@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "host_paths",
+      "test": "tests/test_distribution.py::DistributionTests::test_four_host_install_update_idempotence_and_legacy_bytes",
+      "scenario": "Reinstall all four hosts through an aliased temporary path. Preserve user text and line endings.",
+      "environments": [
+        "windows",
+        "macos",
+        "linux"
+      ]
+    },
+    {
+      "id": "archive",
+      "test": "tests/test_distribution.py::DistributionTests::rebuild_in_isolation",
+      "scenario": "Run the isolated rebuild by its explicit name and compare all archive members.",
+      "environments": [
+        "linux"
+      ]
+    },
+    {
+      "id": "unpacked",
+      "test": "tests/test_distribution.py::DistributionTests::test_committed_package_runs_outside_project_with_unicode_and_spaces",
+      "scenario": "Install from the archive in a path with spaces and non-ASCII characters, then recall and plan.",
+      "environments": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "id": "expiry",
+      "test": "tests/test_recall.py::RecallTests::test_terminal_expiration_never_revives_ancestors",
+      "scenario": "A retired rule stays retired after its latest replacement expires.",
+      "environments": [
+        "python310",
+        "python312"
+      ]
+    },
+    {
+      "id": "scope",
+      "test": "tests/test_impact.py::ImpactTests::test_symbol_scope_and_no_lexical_noise",
+      "scenario": "Use explicit scope for the changed symbol without treating a lexical match as a required check.",
+      "environments": [
+        "python310",
+        "python312"
+      ]
+    }
+  ]
+}

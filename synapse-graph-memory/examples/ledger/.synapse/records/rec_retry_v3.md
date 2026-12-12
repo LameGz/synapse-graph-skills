@@ -9,5 +9,7 @@ evidence:
 valid_until: 2026-06-30
 supersedes:
   - rec_retry_v2
+verified_by:
+  - handoff
 source_doc: "docs/retry-v2.md#Queue handoff"
 ---

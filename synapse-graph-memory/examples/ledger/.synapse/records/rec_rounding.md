@@ -8,6 +8,10 @@ evidence:
   - src/payment/refund.ts
 applies_to:
   - src/payment/refund.ts
+symbols:
+  - "module:refundAmount"
+verified_by:
+  - rounding
 tags:
   - refundAmount
 ---

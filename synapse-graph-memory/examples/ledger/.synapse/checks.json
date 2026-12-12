@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "handoff",
+      "scenario": "Simulate a failed delivery. Confirm one enqueue and that the durable worker owns retries.",
+      "environments": ["worker"]
+    },
+    {
+      "id": "rounding",
+      "scenario": "Refund lines 0.004, 0.004 and 0.004 total 0.01 after one rounding step.",
+      "environments": [
+        "ledger"
+      ]
+    },
+    {
+      "id": "day_cut",
+      "scenario": "Verify the UTC business date before 23:00 and at 23:00, including month end.",
+      "environments": [
+        "ledger"
+      ]
+    }
+  ]
+}
