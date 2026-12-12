@@ -15,11 +15,14 @@ PACKAGE = ROOT / f"{SKILL}.skill"
 EXAMPLE = "examples/ledger"
 MEMBERS = (
     "SKILL.md",
-    *(f"scripts/{name}.py" for name in ("model", "recall", "store", "synapse")),
+    *(f"scripts/{name}.py" for name in (
+        "model", "recall", "store", "synapse", "changes", "impact", "verification")),
+    "adapters/install_adapter.py", "adapters/hosts/instructions.md", "adapters/hosts/cursor.mdc",
+    f"{EXAMPLE}/.synapse/checks.json",
     *(f"{EXAMPLE}/src/{name}.ts" for name in ("ledger/close", "payment/refund")),
     *(f"{EXAMPLE}/docs/{name}.md" for name in ("day-cut", "retry-v1", "retry-v2")),
     *(f"{EXAMPLE}/.synapse/records/{name}.md" for name in (
-        "rec_rounding", "rec_cutoff", "rec_retry_v1", "rec_retry_v2", "rec_retry_v3", "rec_promo")),
+        "rec_rounding", "rec_close", "rec_cutoff", "rec_retry_v1", "rec_retry_v2", "rec_retry_v3", "rec_promo")),
 )
 
 
@@ -27,7 +30,8 @@ def sources():
     files = {}
     for member in sorted(MEMBERS):
         name = f"{SKILL}/{member}"
-        content = (ROOT / name).read_bytes()
+        source = ROOT / (member if member.startswith("adapters/") else name)
+        content = source.read_bytes()
         content.decode("utf-8")
         if b"\r" in content:
             raise ValueError(f"expected LF text: {name}")

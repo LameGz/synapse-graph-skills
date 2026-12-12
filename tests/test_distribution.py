@@ -26,7 +26,7 @@ HOSTS = {
 BEGIN, END = b"<!-- synapse:begin -->", b"<!-- synapse:end -->"
 BOM = b"\xef\xbb\xbf"
 DATE = "2026-06-15"
-CORE = {"model.py", "recall.py", "store.py", "synapse.py"}
+CORE = {"model.py", "recall.py", "store.py", "synapse.py", "changes.py", "impact.py", "verification.py"}
 
 
 def run(*args, cwd=ROOT, data=None):
@@ -40,6 +40,7 @@ def python(*args, **kwargs):
 
 def sandbox(target):
     shutil.copytree(SKILL, target / SKILL.name, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ADAPTER.parent, target / "adapters", ignore=shutil.ignore_patterns("__pycache__"))
     path = target / "scripts" / BUILDER.name
     path.parent.mkdir()
     shutil.copyfile(BUILDER, path)
@@ -55,7 +56,7 @@ class DistributionTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="synapse 验收 ")
         self.addCleanup(directory.cleanup)
-        self.temp = Path(directory.name)
+        self.temp = Path(directory.name).resolve()
 
     def assert_ok(self, result):
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
@@ -86,7 +87,9 @@ class DistributionTests(unittest.TestCase):
                 first = target.read_bytes()
                 self.assertIn(BEGIN, first)
                 self.assertIn(END, first)
-                for path in (sys.executable, SKILL / "scripts/synapse.py", project):
+                self.assertIn(b'--project "."', first)
+                self.assertNotIn(project.as_posix().encode(), first)
+                for path in (sys.executable, SKILL / "scripts/synapse.py"):
                     quoted = f'"{Path(path).as_posix()}"'.encode()
                     self.assertIn(quoted, first)
                 self.assert_ok(self.install(host, project))
@@ -125,6 +128,18 @@ class DistributionTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(target.read_bytes(), BOM + original)
 
+    def test_adapter_rejects_redirected_cursor_directory(self):
+        from test_integrity import link_directory
+
+        project = self.temp / "project"
+        project.mkdir()
+        outside = self.temp / "elsewhere"
+        outside.mkdir()
+        link_directory(project / ".cursor", outside)
+        result = self.install("cursor", project)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(list(outside.iterdir()))
+
     def test_committed_package_runs_outside_project_with_unicode_and_spaces(self):
         project = self.temp / "仓库 路径"
         project.mkdir()
@@ -132,7 +147,8 @@ class DistributionTests(unittest.TestCase):
         with ZipFile(PACKAGE) as archive:
             archive.extractall(skill_dir)
         skill = skill_dir / SKILL.name
-        self.assert_ok(self.install("codex", project, skill))
+        self.assert_ok(python(skill / "adapters/install_adapter.py", "codex", "--project", project,
+                              cwd=self.temp))
         lines = (project / "AGENTS.md").read_text(encoding="utf-8").splitlines()
         installed = next(line for line in lines if '--query "feature or symbol"' in line)
         prefix = installed.split(" recall ", 1)[0]
@@ -149,12 +165,15 @@ class DistributionTests(unittest.TestCase):
             expression = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
                           + prefix + ' recall --query "退款"')
             recalled = run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                           expression, cwd=self.temp)
+                           expression, cwd=project)
         else:
-            recalled = run(*shlex.split(prefix), "recall", "--query", "退款", cwd=self.temp)
+            recalled = run(*shlex.split(prefix), "recall", "--query", "退款", cwd=project)
         self.assert_ok(recalled)
         self.assertEqual(json.loads(recalled.stdout)["rule"], "使用原始精度。")
         self.assert_ok(python(*base, "check", cwd=self.temp))
+        planned = python(*base, "impact", "--paths", data["evidence"][0], cwd=self.temp)
+        self.assert_ok(planned)
+        self.assertEqual(json.loads(planned.stdout)["decisions"][0]["verify"], data["verify"])
         self.assertFalse((skill / "scripts/__pycache__").exists())
 
     def test_archive_check_refuses_member_drift_and_corruption_read_only(self):
@@ -206,29 +225,39 @@ class DistributionTests(unittest.TestCase):
             "README.md", "README.zh-CN.md", "RELEASE_NOTES.md", PACKAGE.name,
             "adapters/install_adapter.py", "adapters/hosts/instructions.md",
             "adapters/hosts/cursor.mdc", "scripts/build_dist.py", "evals/tasks.jsonl", "evals/bench.py",
+            "evals/impact_bench.py", "docs/superpowers/plans/2026-12-12-synapse-impact.md",
+            "docs/superpowers/specs/2026-12-12-synapse-impact-design.md", "docs/impact.md",
+            ".synapse/checks.json", ".synapse/records/rec_distribution.md",
+            ".synapse/records/rec_paths.md", ".synapse/records/rec_recall.md",
         }
         fixture = "synapse-graph-memory/examples/ledger/"
         skill_files = {
             "synapse-graph-memory/SKILL.md",
             *(f"synapse-graph-memory/scripts/{name}" for name in CORE),
+            f"{fixture}.synapse/checks.json",
             *(f"{fixture}src/{name}.ts" for name in ("ledger/close", "payment/refund")),
             *(f"{fixture}docs/{name}.md" for name in ("day-cut", "retry-v1", "retry-v2")),
             *(f"{fixture}.synapse/records/rec_{name}.md" for name in (
-                "cutoff", "promo", "retry_v1", "retry_v2", "retry_v3", "rounding")),
+                "close", "cutoff", "promo", "retry_v1", "retry_v2", "retry_v3", "rounding")),
         }
         expected = root_files | skill_files | {
-            *(f"tests/test_{name}.py" for name in ("model", "store", "recall", "distribution")),
+            *(f"tests/test_{name}.py" for name in (
+                "model", "store", "recall", "distribution", "impact", "verification", "integrity")),
             *(f".github/workflows/{name}.yml" for name in ("test", "lint", "release")),
         }
         inventory = run("git", "ls-files", "-z")
         self.assert_ok(inventory)
         self.assertEqual(set(inventory.stdout.decode("utf-8").strip("\0").split("\0")), expected)
         with ZipFile(PACKAGE) as archive:
-            self.assertCountEqual(archive.namelist(), skill_files)
+            embedded = {f"{SKILL.name}/{path}" for path in root_files if path.startswith("adapters/")}
+            self.assertCountEqual(archive.namelist(), skill_files | embedded)
         scripts = list((SKILL / "scripts").rglob("*.py"))
-        core = sum(map(physical_lines, scripts))
+        # Keep the original memory engine budget and count the new planner separately.
+        engine = {"model.py", "store.py", "recall.py", "synapse.py"}
+        core = sum(physical_lines(p) for p in scripts if p.name in engine)
         self.assertLessEqual(core, 1200)
-        self.assertLessEqual(core + physical_lines(ADAPTER) + physical_lines(BUILDER), 1500)
+        self.assertLessEqual(sum(physical_lines(p) for p in scripts if p.name not in engine), 800)
+        self.assertLessEqual(physical_lines(ADAPTER) + physical_lines(BUILDER), 300)
         spec = SKILL / "SKILL.md"
         self.assertLessEqual(physical_lines(spec), 120)
         for path in [*scripts, ADAPTER, BUILDER]:

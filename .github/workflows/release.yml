@@ -7,26 +7,66 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release tag
+        description: Existing release tag (select the same tag as the workflow ref)
         required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.target.outputs.commit }}
+      tag: ${{ steps.target.outputs.tag }}
+    steps:
+      - name: Require the workflow and the release to use the same tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" == v* && "$GITHUB_REF" == "refs/tags/$TAG" ]]
+          git check-ref-format "refs/tags/$TAG"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: target
+        shell: bash
+        run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: resolve
+    uses: ./.github/workflows/test.yml
+    with:
+      revision: ${{ needs.resolve.outputs.commit }}
+
   release:
+    needs: [resolve, verify]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+      - name: Refuse a moved tag
+        env:
+          EXPECTED: ${{ needs.resolve.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build the Synapse skill
-        run: python scripts/build_dist.py --package
+      - name: Verify the tested archive
+        run: python scripts/build_dist.py --check
       - name: Upload the release asset
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.version || github.ref_name }}
+          tag_name: ${{ needs.resolve.outputs.tag }}
           body_path: RELEASE_NOTES.md
           files: synapse-graph-memory.skill
           fail_on_unmatched_files: true

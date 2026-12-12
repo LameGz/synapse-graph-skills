@@ -28,10 +28,10 @@ def quote(path):
     return f'"{value}"'
 
 
-def template(host, project, script):
+def template(host, script):
     interpreter = quote(Path(sys.executable).absolute())
     prefix = "& " if os.name == "nt" else ""
-    command = f"{prefix}{interpreter} {quote(script)} --project {quote(project)}"
+    command = f'{prefix}{interpreter} {quote(script)} --project "."'
     instructions = (ADAPTERS / "hosts/instructions.md").read_text(encoding="utf-8").rstrip("\n")
     block = "\n".join([MARKERS[0], instructions.replace("@COMMAND@", command), MARKERS[1]])
     if host == "cursor":
@@ -86,17 +86,22 @@ def install(host, project, root):
     if not script.is_file():
         raise ValueError(f"Synapse script does not exist: {script}")
     target = project / HOSTS[host]
+    ensure_target(project, target)
     old = target.read_bytes() if target.exists() else b""
-    content = integrate(old, template(host, project, script), host)
+    content = integrate(old, template(host, script), host)
     if content == old:
         return
     target.parent.mkdir(parents=True, exist_ok=True)
+    ensure_target(project, target)
     temp = None
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as handle:
             temp = Path(handle.name)
             handle.write(content)
+        ensure_target(project, target)
         if target.exists():
+            if target.read_bytes() != old:
+                raise ValueError("host rules changed during install")
             temp.chmod(target.stat().st_mode)
         os.replace(temp, target)
     finally:
@@ -104,11 +109,19 @@ def install(host, project, root):
             temp.unlink(missing_ok=True)
 
 
+def ensure_target(project, target):
+    if target.is_symlink() or not target.resolve().is_relative_to(project.resolve()):
+        raise ValueError("host rules must be regular files inside the project")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("list", *HOSTS))
     parser.add_argument("--project", type=Path, default=Path("."))
-    parser.add_argument("--synapse-root", type=Path, default=ADAPTERS.parent / "synapse-graph-memory")
+    root = ADAPTERS.parent
+    if not (root / "scripts/synapse.py").is_file():
+        root = root / "synapse-graph-memory"
+    parser.add_argument("--synapse-root", type=Path, default=root)
     args = parser.parse_args()
     if args.host == "list":
         for host, file in HOSTS.items():
@@ -116,7 +129,7 @@ def main():
         return 0
     try:
         install(args.host, args.project.resolve(), args.synapse_root.resolve())
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         print(f"{HOSTS[args.host]}: {error}", file=sys.stderr)
         return 1
     return 0

@@ -24,6 +24,8 @@ jobs:
             README.md
             README.zh-CN.md
             RELEASE_NOTES.md
+            docs/**/*.md
+            .synapse/records/*.md
             adapters/hosts/instructions.md
             synapse-graph-memory/SKILL.md
             synapse-graph-memory/examples/ledger/docs/*.md

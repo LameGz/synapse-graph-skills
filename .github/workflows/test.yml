@@ -3,6 +3,14 @@ name: Test
 on:
   push:
   pull_request:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -26,14 +34,21 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
       - name: Check the committed package
         run: python scripts/build_dist.py --check
+      - name: Check project decisions and the verification catalog
+        run: python synapse-graph-memory/scripts/synapse.py check
       - name: Run unit and distribution tests
         run: python -m unittest discover -s tests -v
       - name: Compare retrieval modes offline
         run: python evals/bench.py
+      - name: Compare impact selection and check environment gaps
+        run: python evals/impact_bench.py
       - name: Rebuild and verify the package in an isolated temporary directory
         run: python tests/test_distribution.py DistributionTests.rebuild_in_isolation
