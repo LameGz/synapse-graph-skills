@@ -1,0 +1,121 @@
+"""Contract for declaration, evidence provenance, incomplete runs and stale data."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_store import DATE, invoke, write_fixture
+
+
+class VerificationTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.project = Path(directory.name)
+        self.src = self.project / "policy.py"
+        self.src.write_bytes(b"old")
+        self.test = self.project / "test_policy.py"
+        self.test.write_bytes(b"# case")
+        write_fixture(self.project, "rec_a", applies_to=["policy.py"], verified_by=["paths"])
+        write_fixture(self.project, "rec_b", applies_to=["policy.py"], verified_by=["paths"])
+        self.manifest = self.project / ".synapse/checks.json"
+        self.record = dict(id="paths", scenario="Resolve paths", environments=["win", "mac"],
+                           test="test_policy.py::case")
+        self.catalog([self.record])
+
+    def catalog(self, items):
+        self.manifest.write_text(json.dumps({"version": 1, "checks": items}), encoding="utf8")
+
+    def plan(self, data=None, *, error=False):
+        args = ["impact", "--paths", "policy.py", "--as-of", DATE]
+        if data is not None:
+            args += ["--results", "-"]
+        proc = invoke(self.project, *args, data=json.dumps(data).encode() if data is not None else None)
+        if error:
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertNotIn(b"Traceback", proc.stderr)
+            return
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def receipt(self):
+        return {"version": 1, "plan_id": self.plan()["plan_id"], "results": [
+            dict(check="paths", environment=env, status="passed", evidence="CI job " + env)
+            for env in ("win", "mac")]}
+
+    def test_per_environment_merge_and_skip(self):
+        plan = self.plan()
+        item, = plan["checks"]
+        self.assertEqual(item["decisions"], ["rec_a", "rec_b"])
+        self.assertEqual(len(plan["gaps"]), 2)
+        report = self.receipt()
+        self.assertEqual(self.plan(report)["state"], "reported_pass")
+        for state in ("skipped", "failed"):
+            report["results"][0]["status"] = state
+            output = self.plan(report)
+            self.assertEqual(output["state"], "open")
+            gap, = output["gaps"]
+            self.assertEqual((gap["code"], gap["environment"]), (state, "win"))
+
+    def test_stale_results_not_reused(self):
+        for file in (self.src, self.test):
+            results = self.receipt()
+            file.write_bytes(b"new")
+            p = self.plan(results)
+            self.assertEqual(p["state"], "open")
+            self.assertIn("stale_results", {g["code"] for g in p["gaps"]})
+
+    def test_invalid_receipts_fail_closed(self):
+        report = self.receipt()
+        row = report["results"][0]
+        for rows in ([row, row], [dict(row, environment="other")], [dict(row, check="absent")],
+                     [dict(row, status="ignore")], [dict(row, evidence="")], [None]):
+            self.plan(dict(report, results=rows), error=True)
+
+    def test_invalid_declarations_rejected(self):
+        for checks in ([self.record] * 2, [dict(self.record, test="../a")],
+                       [dict(self.record, environments=[])], [dict(self.record, command="unknown")]):
+            self.catalog(checks)
+            self.plan(error=True)
+
+    def test_unknown_or_missing_test_cannot_retire_a_decision(self):
+        args = ("remember", "--id", "rec_new", "--title", "New", "--rule", "Keep.", "--why", "Risk",
+                "--verify", "Run.", "--evidence", "policy.py", "--supersedes", "rec_a",
+                "--verified-by", "paths")
+        self.test.unlink()
+        rejected = invoke(self.project, *args)
+        self.assertIn(b"test_missing", rejected.stderr)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertFalse((self.project / ".synapse/records/rec_new.md").exists())
+
+    def test_stale_declaration_and_malformed_unicode(self):
+        receipt = self.receipt()
+        self.catalog([dict(self.record, scenario="Updated")])
+        self.assertIn("stale_results", {g["code"] for g in self.plan(receipt)["gaps"]})
+        self.catalog([dict(self.record, scenario=chr(0xD800))])
+        self.assertIn(b"catalog_invalid", invoke(self.project, "check").stderr)
+        self.plan(error=True)
+
+    def test_missing_target_cannot_be_covered(self):
+        self.test.unlink()
+        health = invoke(self.project, "check")
+        self.assertIn(b"test_missing", health.stderr)
+        self.assertEqual(health.returncode, 1)
+        self.assertIn("test_missing", {g["code"] for g in self.plan(self.receipt())["gaps"]})
+        self.catalog([])
+        self.assertIn(b"unknown_check", invoke(self.project, "check").stderr)
+        self.assertIn("unknown_check", {g["code"] for g in self.plan()["gaps"]})
+
+    def test_manual_and_declared_receipts(self):
+        self.record.pop("test")
+        self.catalog([self.record])
+        self.assertEqual(self.plan()["checks"][0]["kind"], "manual")
+        self.assertEqual(self.plan(self.receipt())["state"], "reported_pass")
+        args = ("remember", "--id", "rec_demo", "--title", "Hold", "--rule", "Keep.", "--why", "Risk",
+                "--verify", "Run.", "--evidence", "policy.py", "--applies-to", "policy.py",
+                "--symbols", "module:auth", "--verified-by")
+        self.assertEqual(invoke(self.project, *args, "missing").returncode, 1)
+        proc = invoke(self.project, *args, "paths")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("rec_demo", self.plan()["checks"][0]["decisions"])

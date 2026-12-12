@@ -11,7 +11,7 @@ from store import load, path_matches, read_source, require_clean, topology
 HAN = r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]"
 TOKEN = re.compile(r"[\w.-]+(?:/[\w.-]+)+|\w+(?:[.:-]\w+)+|[A-Za-z0-9_]+")
 HAN_RUN = re.compile(rf"{HAN}+")
-SYMBOL_TOKEN = re.compile(rf"(?<![\w.:/\\-]){SYMBOL.pattern}(?![\w:/\\-]|[.][\w])")
+SYMBOL_TOKEN = re.compile(rf"(?<![\w.:/\\-]){SYMBOL.pattern}(?![\w:/\\-]|[.][\w])", re.ASCII)
 
 
 def words(text):
@@ -28,7 +28,6 @@ def words(text):
     return result
 
 
-
 @dataclass
 class Hit:
     record: object
@@ -40,7 +39,7 @@ class Hit:
     def id(self):
         return self.record.id
 
-    def result(self, content, as_of):
+    def result(self, content, as_of, include_verify):
         data = self.record.data
         row = {"id": self.id, "title": data["title"]}
         if self.record.expired(as_of):
@@ -58,17 +57,24 @@ class Hit:
             row.update(matched_via=via, rule=content["Rule"], evidence=data["evidence"])
             if "Why" in content:
                 row["why"] = content["Why"]
+            if include_verify:
+                if "Verify" in content:
+                    row["verify"] = content["Verify"]
+                if data.get("verified_by"):
+                    row["verified_by"] = data["verified_by"]
         if self.redirected_from:
             row["redirected_from"] = sorted(self.redirected_from)
         return row
 
 
 def matches_scope(record, paths, symbols):
+    filters = record.data.get("symbols", [])
     for target in record.data["applies_to"]:
         if SYMBOL.fullmatch(target):
             if target in symbols:
                 return True
-        elif any(path_matches(applies(target), path) for path in paths):
+        elif (len(paths) > 1 or not filters or not symbols or symbols.intersection(filters)) and any(
+                path_matches(applies(target), path) for path in paths):
             return True
     return False
 
@@ -83,7 +89,7 @@ def terminal(record_id, successors, resolved):
     return end
 
 
-def collect(project, paths, query, as_of, use_applies, use_supersedes):
+def collect(project, paths, query, as_of, use_applies, use_supersedes, include_verify=False):
     paths = [relative(path) for path in paths]
     terms = words(" ".join([query, *paths]))
     symbols = set(SYMBOL_TOKEN.findall(query))
@@ -92,6 +98,8 @@ def collect(project, paths, query, as_of, use_applies, use_supersedes):
     issues.extend(graph_issues)
     rules = {}
     for record in records.values():
+        if not record.published:
+            continue
         rule, issue = read_source(project, record)
         if issue:
             issues.append(issue)
@@ -108,7 +116,7 @@ def collect(project, paths, query, as_of, use_applies, use_supersedes):
         contents[record.id] = content
         if not use_supersedes and record.expired(as_of):
             continue
-        prose = rules.get(record.id, record.body)
+        prose = " ".join(content.values())
         text = " ".join([record.data["title"], *record.data["tags"], prose])
         score = len(terms & words(text))
         scope = use_applies and matches_scope(record, paths, symbols)
@@ -122,7 +130,7 @@ def collect(project, paths, query, as_of, use_applies, use_supersedes):
             hit.redirected_from.add(record.id)
     ordered = sorted(hits.values(), key=lambda hit: (hit.record.expired(as_of), not hit.path_hit,
                                                     -hit.score, hit.id))
-    return (hit.result(contents[hit.id], as_of) for hit in ordered)
+    return (hit.result(contents[hit.id], as_of, include_verify) for hit in ordered)
 
 
 def encode(row):
@@ -148,5 +156,6 @@ def pack(rows, limit, budget):
 
 
 def retrieve(project, paths, query, as_of, limit=3, budget=450, *, use_applies=True,
-             use_supersedes=True):
-    return pack(collect(project, paths, query, as_of, use_applies, use_supersedes), limit, budget)
+             use_supersedes=True, include_verify=False):
+    return pack(collect(project, paths, query, as_of, use_applies, use_supersedes, include_verify),
+                limit, budget)

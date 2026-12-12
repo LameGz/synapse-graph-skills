@@ -14,6 +14,7 @@ from pathlib import Path
 
 from model import ID, SYMBOL, Invalid, Issue, Record, applies, evidence_path, local_file
 from model import parse, serialize, source_rule, utc_today, validate
+from verification import catalog_issues, validate_links
 
 
 RECORDS = Path(".synapse/records")
@@ -224,6 +225,7 @@ def remember(project, fields, body, replace=False):
         if candidate.published:
             issues.extend(evidence_issues(project, candidate))
         require_clean(issues)
+        validate_links(project, candidate)
         if old and old.data == data and old.body == body:
             return
         data["updated"] = today
@@ -320,6 +322,7 @@ def check(project, as_of):
     records, issues = load(project)
     successors, graph_issues = topology(records)
     issues.extend(graph_issues)
+    issues.extend(catalog_issues(project, records, successors))
     files = None
 
     @cache

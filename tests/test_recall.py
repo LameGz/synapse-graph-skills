@@ -157,7 +157,7 @@ class RecallTests(unittest.TestCase):
         write_fixture(self.project, "rec_childb", status="expired", supersedes=["rec_parent"])
         write_fixture(self.project, "rec_draft", status="draft")
         write_fixture(self.project, "rec_oops", supersedes=["rec_draft"])
-        write_fixture(self.project, "rec_source", source_doc="missing.md#Title", evidence=["missing.md#Title"])
+        write_fixture(self.project, "rec_source", body="", source_doc="missing.md#Title", evidence=["missing.md#Title"])
         write_fixture(self.project, "rec_scope", applies_to=["src/*.ts", ".git/proof", ".synapse/hidden.ts"])
         write_fixture(self.project, "rec_overdue", valid_until="2026-06-01")
         for hidden in (".git/proof", ".synapse/hidden.ts"):

@@ -1,7 +1,8 @@
-"""Synapse's three explicit project commands."""
+"""Project decisions, change impact and verification evidence."""
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,10 +12,12 @@ sys.dont_write_bytecode = True
 from model import SECTIONS, day, utc_today
 from recall import retrieve
 from store import check, remember
+from impact import impact, explain
+from verification import unique_keys
 
 
 SCALARS = ("id", "title", "rule", "why", "verify", "valid_until", "status", "from_doc")
-LISTS = ("applies_to", "supersedes", "evidence", "tags")
+LISTS = ("applies_to", "supersedes", "evidence", "tags", "verified_by", "symbols")
 
 
 def nonnegative(value):
@@ -43,19 +46,28 @@ def parser():
     read.add_argument("--query", default="")
     read.add_argument("--mode", choices=("mvg", "no-graph"), default="mvg")
     read.add_argument("--limit", type=nonnegative, default=3)
+    read.add_argument("--include-verify", action="store_true", help="include verification notes and check IDs")
     read.add_argument("--budget-tokens", type=nonnegative, default=450, metavar="BYTES")
     health = sub.add_parser("check", help="report record and graph problems without writing")
-    for command in (read, health):
+    plan = sub.add_parser("impact", help="trace changes to current decisions, checks and unverified environments")
+    change = plan.add_mutually_exclusive_group()
+    change.add_argument("--paths", nargs="+", default=[], help="project-relative changed files")
+    change.add_argument("--base", help="compare the current checkout to this Git revision (default HEAD)")
+    plan.add_argument("--symbols", nargs="+", default=[], help="scope keys, e.g. module:refundAmount")
+    plan.add_argument("--history", type=nonnegative, default=0, metavar="N",
+                      help="suggest co-changed tests from up to 500 recent commits")
+    plan.add_argument("--results", metavar="JSON", help="check external results against this plan, - for stdin")
+    plan.add_argument("--format", choices=("json", "text"), default="json")
+    for command in (read, health, plan):
         command.add_argument("--as-of", default=utc_today())
     return cli
 
 
-def unique_keys(pairs):
-    data = {}
-    for key, value in pairs:
-        if key in data:
-            raise ValueError(f"duplicate JSON field {key!r}")
-        data[key] = value
+def read_object(filename):
+    raw = sys.stdin.buffer.read() if filename == "-" else Path(filename).read_bytes()
+    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
     return data
 
 
@@ -65,23 +77,14 @@ def payload(args):
     if args.json is not None:
         if fields:
             raise ValueError("--json and explicit record fields are mutually exclusive")
-        raw = sys.stdin.buffer.read() if args.json == "-" else Path(args.json).read_bytes()
-        fields = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_keys)
-        if not isinstance(fields, dict):
-            raise ValueError("--json requires a JSON object")
+        fields = read_object(args.json)
         unknown = fields.keys() - {*SCALARS, *LISTS, "source_doc"}
         if unknown:
             raise ValueError(f"unknown JSON fields: {', '.join(sorted(unknown))}")
-    fields.setdefault("status", "active")
-    fields.setdefault("evidence", [])
     if "from_doc" in fields:
         if "source_doc" in fields:
             raise ValueError("from_doc and source_doc are mutually exclusive")
         fields["source_doc"] = fields.pop("from_doc")
-    if "source_doc" in fields and isinstance(fields["evidence"], list):
-        pointer = fields["source_doc"]
-        if pointer not in fields["evidence"]:
-            fields["evidence"].append(pointer)
     sections = []
     for heading in SECTIONS:
         key = heading.lower()
@@ -105,18 +108,26 @@ def main(argv=None):
         if args.command == "remember":
             fields, body = payload(args)
             remember(project, fields, body, args.replace)
+        elif args.command == "impact":
+            if args.history > 500:
+                raise ValueError("history limit is 500")
+            receipt = read_object(args.results) if args.results is not None else None
+            plan = impact(project, args.paths, args.symbols, day(args.as_of), base=args.base,
+                          history=args.history, receipt=receipt)
+            output = explain(plan) if args.format == "text" else json.dumps(plan, ensure_ascii=False) + "\n"
+            sys.stdout.buffer.write(output.encode("utf-8"))
         elif args.command == "recall":
             if not args.paths and not args.query.strip():
                 raise ValueError("recall needs --paths or --query")
             graph = args.mode == "mvg"
             sys.stdout.buffer.write(retrieve(project, args.paths, args.query, day(args.as_of),
                                              args.limit, args.budget_tokens, use_applies=graph,
-                                             use_supersedes=graph))
+                                             use_supersedes=graph, include_verify=args.include_verify))
         else:
             issues = check(project, day(args.as_of))
             if issues:
                 raise ValueError("\n".join(map(str, issues)))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         sys.stderr.buffer.write((str(error) + "\n").encode("utf-8", errors="backslashreplace"))
         return 1
     return 0
