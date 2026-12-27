@@ -36,10 +36,13 @@ def label(value):
 
 
 def catalog(project):
-    path = local_file(project, CATALOG)
-    if not path.exists():
+    from store import open_storage, plain_entry  # store imports the catalog validators
+
+    path = project / CATALOG
+    if not plain_entry(path.parent, directory=True) or not plain_entry(path):
         return {}
-    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
+    with open(path, encoding="utf-8-sig", opener=open_storage) as handle:
+        data = json.load(handle, object_pairs_hook=unique_keys)
     checks = {}
     for item in objects(data, "checks", {"version", "checks"}):
         key = item.get("id")
@@ -114,10 +117,12 @@ def plan_checks(project, decisions, gaps):
 
 
 def fingerprint(project, plan):
-    """Bind to effective decisions, inputs, local evidence and declared test bytes."""
+    """Bind to selected scopes, Git gaps and authoritative files, excluding weak hints."""
     files = set(plan["paths"])
     for row in plan["decisions"]:
         files.update(p for item in row["evidence"] if (p := evidence_path(item)))
+        if row.get("source_doc"):
+            files.add(model.doc_pointer(row["source_doc"])[0])
     files.update(test_path(c) for c in plan["checks"] if "test" in c)
     signatures = {}
     for name in sorted(files):
@@ -130,7 +135,8 @@ def fingerprint(project, plan):
             for block in iter(lambda: handle.read(1024 * 256), b""):
                 h.update(block)
         signatures[name] = h.hexdigest()
-    raw = json.dumps([plan, signatures], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    inputs = {k: v for k, v in plan.items() if k != "candidates"}
+    raw = json.dumps([inputs, signatures], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -140,19 +146,20 @@ def outcomes(plan, receipt):
     rows = objects(receipt, "results", {"version", "plan_id", "results"})
     if not label(receipt["plan_id"]):
         raise ValueError("results require a plan_id")
-    if receipt["plan_id"] != plan["plan_id"]:
-        plan["gaps"].append(dict(code="stale_results"))
-        return observed
-    if not plan["paths"] and plan["symbols"]:
-        return observed
+    stale = receipt["plan_id"] != plan["plan_id"]
     for row in rows:
         key = row.get("check"), row.get("environment")
-        if (not all(label(v) for v in key) or key not in expected or key in observed
+        if (not all(label(v) for v in key) or not model.CHECK_ID.fullmatch(key[0]) or not ENV.fullmatch(key[1])
+                or key in observed or (not stale and key not in expected)
                 or row.keys() - {"check", "environment", "status", "evidence"}
                 or row.get("status") not in ("passed", "failed", "skipped")
                 or (("evidence" in row or row["status"] == "passed") and not label(row.get("evidence")))):
             raise ValueError(f"invalid, duplicate or unrelated result {key!r}")
         observed[key] = row
+    if stale:
+        plan["gaps"].append(dict(code="stale_results"))
+    if stale or (not plan["paths"] and plan["symbols"]):
+        return {}
     return observed
 
 
@@ -168,8 +175,8 @@ def reconcile(project, plan, receipt):
             if row["status"] != "passed":
                 plan["gaps"].append(dict(code=row["status"], check=item["id"], environment=env))
         item["results"] = results
-    if not plan["paths"] and not plan["symbols"]:
-        plan["state"] = "no_changes"
+    if plan["gaps"]:
+        plan["state"] = "open"
     else:
-        plan["state"] = "open" if plan["gaps"] else "reported_pass"
+        plan["state"] = "reported_pass" if plan["paths"] or plan["symbols"] else "no_changes"
     return plan

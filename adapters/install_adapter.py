@@ -19,19 +19,26 @@ MARKERS = ("<!-- synapse:begin -->", "<!-- synapse:end -->")
 BOM = b"\xef\xbb\xbf"
 
 
-def quote(path):
+def resolve_shell(host, shell="auto"):
+    if shell != "auto":
+        return shell
+    return "pwsh" if os.name == "nt" and host != "claude-code" else "sh"
+
+
+def quote(path, shell):
     value = path.as_posix()
-    if os.name == "nt":
+    if shell == "pwsh":
         value = re.sub(r'["$\x60]', lambda match: chr(96) + match[0], value)
     else:
         value = re.sub(r'["$\\\x60]', lambda match: "\\" + match[0], value)
     return f'"{value}"'
 
 
-def template(host, script):
-    interpreter = quote(Path(sys.executable).absolute())
-    prefix = "& " if os.name == "nt" else ""
-    command = f'{prefix}{interpreter} {quote(script)} --project "."'
+def template(host, script, shell="auto"):
+    mode = resolve_shell(host, shell)
+    interpreter = quote(Path(sys.executable).absolute(), mode)
+    prefix = "& " if mode == "pwsh" else ""
+    command = f'{prefix}{interpreter} {quote(script, mode)} --project "."'
     instructions = (ADAPTERS / "hosts/instructions.md").read_text(encoding="utf-8").rstrip("\n")
     block = "\n".join([MARKERS[0], instructions.replace("@COMMAND@", command), MARKERS[1]])
     if host == "cursor":
@@ -79,7 +86,7 @@ def integrate(old, rendered, host):
     return bom + merged.encode("utf-8")
 
 
-def install(host, project, root):
+def install(host, project, root, *, shell="auto"):
     if not project.is_dir():
         raise ValueError(f"project directory does not exist: {project}")
     script = root / "scripts/synapse.py"
@@ -87,9 +94,10 @@ def install(host, project, root):
         raise ValueError(f"Synapse script does not exist: {script}")
     target = project / HOSTS[host]
     ensure_target(project, target)
-    old = target.read_bytes() if target.exists() else b""
-    content = integrate(old, template(host, script), host)
-    if content == old:
+    existed = target.exists()
+    old = target.read_bytes() if existed else b""
+    content = integrate(old, template(host, script, shell), host)
+    if existed and content == old:
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     ensure_target(project, target)
@@ -99,18 +107,30 @@ def install(host, project, root):
             temp = Path(handle.name)
             handle.write(content)
         ensure_target(project, target)
-        if target.exists():
-            if target.read_bytes() != old:
-                raise ValueError("host rules changed during install")
+        if existed:
+            if not target.exists() or target.read_bytes() != old:
+                raise ValueError("host rules changed or removed during install")
             temp.chmod(target.stat().st_mode)
-        os.replace(temp, target)
+            os.replace(temp, target)
+        else:
+            if target.exists():
+                raise ValueError("host rules appeared during install")
+            if os.name != "nt":
+                mask = os.umask(0o022)
+                os.umask(mask)
+                temp.chmod(0o666 & ~mask)
+            if os.name == "nt":
+                os.rename(temp, target)
+            else:
+                os.link(temp, target)
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
 
 
 def ensure_target(project, target):
-    if target.is_symlink() or not target.resolve().is_relative_to(project.resolve()):
+    if (target.is_symlink() or target.is_dir()
+            or not target.resolve().is_relative_to(project.resolve())):
         raise ValueError("host rules must be regular files inside the project")
 
 
@@ -122,13 +142,14 @@ def main():
     if not (root / "scripts/synapse.py").is_file():
         root = root / "synapse-graph-memory"
     parser.add_argument("--synapse-root", type=Path, default=root)
+    parser.add_argument("--shell", choices=("auto", "pwsh", "sh"), default="auto")
     args = parser.parse_args()
     if args.host == "list":
         for host, file in HOSTS.items():
             print(f"{host}\t{file}")
         return 0
     try:
-        install(args.host, args.project.resolve(), args.synapse_root.resolve())
+        install(args.host, args.project.resolve(), args.synapse_root.resolve(), shell=args.shell)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"{HOSTS[args.host]}: {error}", file=sys.stderr)
         return 1

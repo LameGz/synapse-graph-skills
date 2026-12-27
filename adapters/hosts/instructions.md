@@ -2,7 +2,8 @@
 
 Run these commands from the current project's root. Before editing, recall
 current decisions. Give impact precise project-relative paths and known
-scope symbols. If the project moved machines, reinstall the host adapter.
+scope symbols. If the project moved machines, reinstall the host adapter
+(use `--shell sh` on Windows cmd.exe or Git Bash, `--shell pwsh` on PowerShell).
 
 ```text
 @COMMAND@ recall --paths "path/to/file" --query "feature or symbol"

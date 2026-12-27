@@ -1,15 +1,13 @@
 Synapse Graph Skills
 Copyright 2026 Synapse Graph Skills Contributors
 
-This product includes software developed by:
+Acknowledgements:
 
-- The Synapse project (https://github.com/anthropics/claude-code)
-  Used under the terms of the Claude Code SDK and skill-creator framework.
-
-- The skill-creator methodology and packaging tools are adapted from the
-  Anthropic Claude Code skill system. See https://docs.anthropic.com/claude-code
+- The skill packaging layout (`SKILL.md` and `.skill` archive conventions) is
+  informed by the Claude Code skill specification:
+  https://docs.anthropic.com/claude-code
 
 All scripts and markdown content in this repository are original works unless
-otherwise noted. The runtime uses the Python 3.10+ standard library.
+otherwise noted. The runtime uses only the Python 3.10+ standard library.
 
 For full license terms, see the LICENSE file in this repository.

@@ -291,6 +291,43 @@ class IntegrityTests(unittest.TestCase):
         self.assertNotIn("src/test_payment.py", project_files(self.project))
         self.assertEqual([issue.code for issue in check(self.project, DATE)], ["applies_to_unmatched"] * 2)
 
+    def test_markdown_extraction_edge_cases_and_stray_source_body(self):
+        doc = self.project / "adr.md"
+        doc.write_text("## Decision\n\n- example item\n  continuation of example\n\n"
+                       "Apply tax. <!-- note\ninternal comment\n-->\n", encoding="utf-8")
+        self.assertEqual(source_rule(self.project, "adr.md#Decision"), "Apply tax.")
+        doc.write_text("## Decision\n\n```inline``` must stay prose.\n", encoding="utf-8")
+        self.assertEqual(source_rule(self.project, "adr.md#Decision"), "```inline``` must stay prose.")
+        doc.write_text("## Decision\n\n<!-- c --> ## Decision\n\nKeep.\n", encoding="utf-8")
+        self.assertEqual(source_rule(self.project, "adr.md#Decision"), "Keep.")
+        with self.assertRaisesRegex(Invalid, "before section heading"):
+            remember(self.project, fields("rec_stray", source_doc="adr.md#Decision"), "\nStray body\n")
+        # Initial ADR creation with an unclosed fence in Why must not swallow Verify.
+        unclosed = invoke(self.project, "remember", "--id", "rec_fence", "--title", "Fence",
+                          "--from-doc", "adr.md#Decision", "--why", "Reason\n~~~md", "--verify", "Check")
+        self.assertEqual(unclosed.returncode, 1)
+        self.assertFalse(record_path(self.project, "rec_fence").exists())
+
+    def test_concurrent_replace_aborts_on_external_edit_and_glob_has_no_redos(self):
+        import time
+        from store import path_matches
+
+        remember(self.project, fields("rec_edit"), BODY)
+        path = record_path(self.project, "rec_edit")
+
+        def external_edit(record):
+            path.write_text(path.read_text(encoding="utf-8").replace("Run checks.", "Editor verify."),
+                            encoding="utf-8", newline="\n")
+            return serialize(record)
+
+        with patch("store.serialize", side_effect=external_edit):
+            with self.assertRaisesRegex(ValueError, "changed during replacement"):
+                remember(self.project, {"id": "rec_edit", "title": "CLI title"}, BODY, replace=True)
+        self.assertIn("Editor verify.", path.read_text(encoding="utf-8"))
+        t0 = time.perf_counter()
+        self.assertFalse(path_matches("a*" * 30 + "b", "a" * 40 + "c"))
+        self.assertLess(time.perf_counter() - t0, 0.1)
+
 
 if __name__ == "__main__":
     unittest.main()

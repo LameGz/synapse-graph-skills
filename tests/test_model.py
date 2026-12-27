@@ -86,6 +86,26 @@ class ModelTests(unittest.TestCase):
             applies("src/o**.ts")
         self.assertEqual(applies(r"src\**\*.ts"), "src/**/*.ts")
 
+    def test_rejects_invalid_urls_chronology_preamble_and_unclosed_blocks(self):
+        for bad_url in ("https://#", "http://?", "https://:", "https://example.com:99999/a"):
+            with self.subTest(bad_url=bad_url):
+                bad = self.raw.replace("https://example.com/issue/1", bad_url)
+                with self.assertRaisesRegex(Invalid, "invalid HTTP"):
+                    parse(bad, PATH)
+        with self.assertRaisesRegex(Invalid, "updated cannot precede created"):
+            parse(self.raw.replace("updated: 2026-02-28", "updated: 2026-02-27"), PATH)
+        with self.assertRaisesRegex(Invalid, "before section heading"):
+            parse(self.raw.replace("\n## Rule", "\nStray preamble\n\n## Rule"), PATH)
+        unclosed = self.raw.replace("校验", "校验\n\n~~~md\nopen fence")
+        with self.assertRaisesRegex(Invalid, "unclosed"):
+            parse(unclosed, PATH)
+        inline_bt = self.raw.replace('保留："原值"', '```inline``` must stay prose.')
+        parsed = parse(inline_bt, PATH)
+        self.assertEqual(dict(section_values(parsed.body))["Rule"].splitlines()[0],
+                         "```inline``` must stay prose.")
+        hr_after_list = self.raw.replace('保留："原值"', "- item one\n---")
+        self.assertIn("- item one\n---", dict(section_values(parse(hr_after_list, PATH).body))["Rule"])
+
 
 if __name__ == "__main__":
     unittest.main()

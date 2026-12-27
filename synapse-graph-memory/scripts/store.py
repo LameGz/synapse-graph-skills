@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
-from model import ID, SYMBOL, Invalid, Issue, Record, applies, evidence_path, local_file
+from model import ID, SYMBOL, Invalid, Issue, Record, applies, doc_pointer, evidence_path, local_file
 from model import parse, section_values, serialize, source_rule, utc_today, validate
 from verification import catalog_issues, validate_links
 
@@ -152,6 +152,7 @@ def project_lock(project):
         if os.name == "nt":
             import msvcrt
 
+            deadline = time.monotonic() + 30.0
             while True:
                 handle.seek(0)
                 try:
@@ -160,6 +161,8 @@ def project_lock(project):
                 except OSError as error:
                     if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                         raise
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("timed out waiting for .synapse/.lock") from error
                     time.sleep(0.02)
         else:
             import fcntl
@@ -167,6 +170,12 @@ def project_lock(project):
             fcntl.flock(handle, fcntl.LOCK_EX)
         # Closing the handle releases the lock on both platforms.
         yield
+
+
+def default_file_mode():
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return 0o666 & ~mask
 
 
 def atomic_write(path, content, *, replace=False):
@@ -177,6 +186,9 @@ def atomic_write(path, content, *, replace=False):
             temp = Path(handle.name)
             handle.write(content)
             handle.flush()
+        if os.name != "nt":
+            mode = stat.S_IMODE(path.lstat().st_mode) if replace and path.exists() else default_file_mode()
+            os.chmod(temp, mode)
         if replace:
             os.replace(temp, path)
         elif os.name == "nt":
@@ -215,11 +227,20 @@ def remember(project, fields, body, replace=False):
         if old is None and replace:
             raise ValueError(f"{record_id} does not exist (cannot --replace)")
         relpath = (RECORDS / f"{record_id}.md").as_posix()
+        path = project / relpath
+        old_bytes = None
+        if old is not None:
+            plain_entry(path)
+            with open(path, "rb", opener=open_storage) as handle:
+                old_bytes = handle.read()
         today = utc_today()
         data = old.data.copy() if old else {"status": "active", "evidence": []}
         if old and old.published:
             # Published predecessor edges must be explicitly reaffirmed.
             data.pop("supersedes")
+        if replace and "valid_until" in fields and fields["valid_until"] in ("", None):
+            data.pop("valid_until", None)
+            fields = {k: v for k, v in fields.items() if k != "valid_until"}
         data.update(fields, created=old.data["created"] if old else today,
                     updated=old.data["updated"] if old else today)
         # A complete inline replacement can retire an inherited ADR pointer.
@@ -230,8 +251,14 @@ def remember(project, fields, body, replace=False):
         pointer = data.get("source_doc")
         if old and not body and pointer == old.data.get("source_doc"):
             body = old.body
-        if pointer and isinstance(data["evidence"], list) and pointer not in data["evidence"]:
-            data["evidence"] = [*data["evidence"], pointer]
+        if pointer and isinstance(data["evidence"], list):
+            def norm_ev(item):
+                try:
+                    return "#".join(doc_pointer(item))
+                except ValueError:
+                    return item
+            if norm_ev(pointer) not in {norm_ev(item) for item in data["evidence"]}:
+                data["evidence"] = [*data["evidence"], pointer]
         candidate = validate(Record(data, body, relpath, {}))
         if old and pointer and pointer == old.data.get("source_doc") and body != old.body:
             merge_source_notes(old, candidate)
@@ -249,14 +276,17 @@ def remember(project, fields, body, replace=False):
         validate_links(project, candidate)
         if old and old.data == data and old.body == candidate.body:
             return
-        data["updated"] = today
+        data["updated"] = max(today, data["created"], old.data["updated"] if old else today)
         content = serialize(candidate)
-        path = project / relpath
         if not validate_storage(project):
             path.parent.mkdir(exist_ok=True)
             plain_entry(path.parent, directory=True)
-        if replace and not plain_entry(path):
-            raise ValueError(f"{record_id} disappeared before replacement")
+        if replace:
+            if not plain_entry(path):
+                raise ValueError(f"{record_id} disappeared before replacement")
+            with open(path, "rb", opener=open_storage) as handle:
+                if handle.read() != old_bytes:
+                    raise ValueError(f"{record_id} changed during replacement")
         atomic_write(path, content, replace=replace)
 
 
@@ -279,12 +309,29 @@ def evidence_issues(project, record):
             yield record.issue("evidence_missing", f"{item!r}: {error}", "evidence")
 
 
+def segment_matches(pattern, text):
+    if "*" not in pattern:
+        return pattern == text
+    pi = ti = match = 0
+    star, plen, tlen = -1, len(pattern), len(text)
+    while ti < tlen:
+        if pi < plen and pattern[pi] == "*":
+            star, match, pi = pi, ti, pi + 1
+        elif pi < plen and pattern[pi] == text[ti]:
+            pi, ti = pi + 1, ti + 1
+        elif star != -1:
+            match += 1
+            pi, ti = star + 1, match
+        else:
+            return False
+    return all(ch == "*" for ch in pattern[pi:])
+
+
 @cache
 def path_parts(pattern):
     if pattern.endswith("/"):
         pattern += "**/*"
-    return tuple(None if part == "**" else re.compile(re.escape(part).replace(r"\*", "[^/]*"))
-                 for part in pattern.split("/"))
+    return tuple(None if part == "**" else part for part in pattern.split("/"))
 
 
 def path_matches(pattern, path):
@@ -292,11 +339,11 @@ def path_matches(pattern, path):
         return False
     parts = path.split("/")
     reachable = {0}
-    for expression in path_parts(pattern):
-        if expression is None:
+    for segment in path_parts(pattern):
+        if segment is None:
             reachable = set(range(min(reachable), len(parts) + 1))
         else:
-            reachable = {i + 1 for i in reachable if i < len(parts) and expression.fullmatch(parts[i])}
+            reachable = {i + 1 for i in reachable if i < len(parts) and segment_matches(segment, parts[i])}
         if not reachable:
             return False
     return len(parts) in reachable
@@ -307,6 +354,18 @@ def excludes_current_symbol(current, path, symbols):
     filters = current.data.get("symbols", [])
     return bool(filters and symbols and not symbols.intersection(filters)
                 and path_matches(applies(current.data["applies_to"][0]), path))
+
+
+def excludes_chain_symbol(records, chain, path, symbols):
+    """Apply the latest symbol restriction along a supersession chain on an overlapping path."""
+    if not symbols:
+        return False
+    for record_id in reversed(chain):
+        node = records[record_id]
+        filters = node.data.get("symbols", [])
+        if filters and path_matches(applies(node.data["applies_to"][0]), path):
+            return not symbols.intersection(filters)
+    return False
 
 
 def project_files(project):

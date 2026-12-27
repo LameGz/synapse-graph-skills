@@ -1,11 +1,14 @@
 """Contract for declaration, evidence provenance, incomplete runs and stale data."""
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from test_integrity import file_link, link_directory
 from test_store import DATE, invoke, write_fixture
+from verification import catalog
 
 
 class VerificationTests(unittest.TestCase):
@@ -27,8 +30,8 @@ class VerificationTests(unittest.TestCase):
     def catalog(self, items):
         self.manifest.write_text(json.dumps({"version": 1, "checks": items}), encoding="utf8")
 
-    def plan(self, data=None, *, error=False):
-        args = ["impact", "--paths", "policy.py", "--as-of", DATE]
+    def plan(self, data=None, *, error=False, inputs=("--paths", "policy.py")):
+        args = ["impact", *inputs, "--as-of", DATE]
         if data is not None:
             args += ["--results", "-"]
         proc = invoke(self.project, *args, data=json.dumps(data).encode() if data is not None else None)
@@ -66,6 +69,54 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(p["state"], "open")
             self.assertIn("stale_results", {g["code"] for g in p["gaps"]})
 
+    def test_symbol_and_matched_scope_retargeting_invalidates_pass(self):
+        def bind(pattern, symbol):
+            write_fixture(self.project, "rec_a", applies_to=[pattern], symbols=[symbol], verified_by=["paths"])
+
+        bind("*.py", "module:a")
+        for pattern, symbol in (("*.py", "module:b"), ("policy.py", "module:b")):
+            receipt = self.receipt()
+            self.assertEqual(self.plan(receipt)["state"], "reported_pass")
+            bind(pattern, symbol)
+            self.assertIn(dict(code="stale_results"), self.plan(receipt)["gaps"])
+        write_fixture(self.project, "rec_current", supersedes=["rec_a"], verified_by=["paths"])
+        receipt = self.receipt()
+        bind("policy.py", "module:c")
+        self.assertIn(dict(code="stale_results"), self.plan(receipt)["gaps"])
+
+    def test_source_doc_pointer_and_bytes_bound_without_evidence_link(self):
+        def bind(name):
+            write_fixture(self.project, "rec_a", body="", applies_to=["policy.py"],
+                          source_doc=name + "#Rule", verified_by=["paths"])
+
+        text = "# Rule\nSame paragraph.\n\nOther text.\n"
+        for name in ("a.md", "b.md"):
+            (self.project / name).write_text(text, encoding="utf8")
+        bind("a.md")
+        receipt = self.receipt()
+        bind("b.md")
+        self.assertIn(dict(code="stale_results"), self.plan(receipt)["gaps"])
+        receipt = self.receipt()
+        (self.project / "b.md").write_text(text + "Extra bytes.", encoding="utf8")
+        self.assertIn(dict(code="stale_results"), self.plan(receipt)["gaps"])
+
+    def test_non_authoritative_suggestions_do_not_invalidate_pass(self):
+        receipt = self.receipt()
+        (self.project / "policy.spec.py").write_bytes(b"hint")
+        plan = self.plan(receipt)
+        self.assertIn("policy.spec.py", {hint["test"] for hint in plan["candidates"]})
+        self.assertEqual(plan["state"], "reported_pass")
+
+    def test_stale_results_on_clean_checkout_leave_an_open_gap(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
+        self.src.unlink()
+        self.test.unlink()
+        self.assertEqual(self.plan(inputs=())["state"], "no_changes")
+        report = dict(version=1, plan_id="old", results=[dict(check="old", environment="linux", status="failed")])
+        plan = self.plan(report, inputs=())
+        self.assertEqual(plan["gaps"], [dict(code="stale_results")])
+        self.assertEqual(plan["state"], "open")
+
     def test_unknown_source_cannot_close_a_plan(self):
         self.src.unlink()
         report = self.receipt()
@@ -90,6 +141,30 @@ class VerificationTests(unittest.TestCase):
         for rows in ([row, row], [dict(row, environment="other")], [dict(row, check="absent")],
                      [dict(row, status="ignore")], [dict(row, evidence="")], [None]):
             self.plan(dict(report, results=rows), error=True)
+
+    def test_malformed_receipts_rejected_even_when_stale_or_source_unbound(self):
+        write_fixture(self.project, "rec_sym", applies_to=["module:key"], verified_by=["paths"])
+        row = dict(check="paths", environment="win", status="passed", evidence="job")
+        for inputs in (("--symbols", "module:key"), ("--paths", "policy.py")):
+            plan_id = self.plan(inputs=inputs)["plan_id"] if inputs[0] == "--symbols" else "stale"
+            for rows in ([row, row], [dict(row, extra=True)], [dict(row, status="ok")],
+                         [dict(row, evidence=" ")], [dict(check="paths", environment="win", status="passed")],
+                         [dict(row, check=[])], [dict(row, environment="")]):
+                with self.subTest(inputs=inputs, rows=rows):
+                    report = dict(version=1, plan_id=plan_id, results=rows)
+                    self.plan(report, inputs=inputs, error=True)
+
+    def test_catalog_rejects_linked_file_and_parent(self):
+        target = self.manifest.rename(self.project / "local.json")
+        with file_link(self.manifest, target):
+            with self.assertRaisesRegex(ValueError, "without links"):
+                catalog(self.project)
+        self.manifest.unlink()
+        target.rename(self.manifest)
+        directory = self.manifest.parent.rename(self.project / "metadata")
+        link_directory(self.manifest.parent, directory)
+        with self.assertRaisesRegex(ValueError, "without links"):
+            catalog(self.project)
 
     def test_invalid_declarations_rejected(self):
         for checks in ([self.record] * 2, [dict(self.record, test="../a")],

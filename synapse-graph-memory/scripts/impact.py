@@ -4,63 +4,76 @@ from collections import defaultdict
 
 from changes import candidates, normalize
 from model import SYMBOL, applies, evidence_path, local_file, section_values
-from store import excludes_current_symbol, load, path_matches, read_source, require_clean, topology
+from store import load, path_matches, read_source, require_clean, topology
 from verification import reconcile
 
 
+def allowed_symbols(records, chain, path, symbols):
+    """Only the latest restriction overlapping this path may narrow inherited hits."""
+    for key in reversed(chain):
+        data = records[key].data
+        if data.get("symbols") and path_matches(applies(data["applies_to"][0]), path):
+            return symbols.intersection(data["symbols"])
+    return symbols
+
+
 def traces(records, successors, paths, symbols):
-    """Preserve which original path/symbol matched, including retired scopes."""
+    """Yield each scope binding and the individual queried symbols it still covers."""
     paths = set(paths)
     symbols = set(symbols)
     for record in sorted(records.values(), key=lambda r: r.id):
         if not record.published:
             continue
         hits = []
-        narrowed = record.data.get("symbols", [])
-        for scope in dict.fromkeys(record.data["applies_to"]):
-            if SYMBOL.fullmatch(scope):
-                if scope in symbols:
-                    hits.append(dict(symbol=scope))
-            elif len(paths) > 1 or not narrowed or not symbols or symbols.intersection(narrowed):
-                pattern = applies(scope)
+        narrowed = sorted(set(record.data.get("symbols", [])))
+        for pattern in dict.fromkeys(map(applies, record.data["applies_to"])):
+            if SYMBOL.fullmatch(pattern):
+                if pattern in symbols:
+                    hits.append(dict(symbol=pattern))
+            else:
                 if "*" in pattern or pattern.endswith("/"):
                     matched = sorted(path for path in paths if path_matches(pattern, path))
                 else:
                     matched = [pattern] if pattern in paths else []
                 hits.extend(dict(path=path, pattern=pattern) for path in matched)
-        if hits:
-            chain = [record.id]
-            while chain[-1] in successors:
-                chain.append(successors[chain[-1]])
-            current = records[chain[-1]]
-            for hit in hits:
-                if (len(paths) == 1 and "path" in hit
-                        and excludes_current_symbol(current, hit["path"], symbols)):
+        if not hits:
+            continue
+        chain = [record.id]
+        while chain[-1] in successors:
+            chain.append(successors[chain[-1]])
+        allowed = symbols
+        if len(paths) == 1 and symbols:
+            allowed = allowed_symbols(records, chain, next(iter(paths)), symbols)
+            if not allowed:
+                continue
+        for hit in hits:
+            if "symbol" in hit:
+                if hit["symbol"] not in allowed:
                     continue
-                yield dict(hit, chain=chain)
+                covered = {hit["symbol"]}
+            else:
+                covered = allowed.intersection(narrowed)
+                if narrowed:
+                    if len(paths) == 1 and symbols and not covered:
+                        continue
+                    hit["symbols"] = narrowed
+            yield dict(hit, chain=chain), covered
 
 
 def impact(project, paths, symbols, as_of, *, base=None, history=0, receipt=None):
-    explicit = bool(paths)
-    paths, symbols = normalize(project, paths, symbols, base)
+    paths, symbols, gaps = normalize(project, paths, symbols, base)
     records, issues = load(project)
     successors, graph_issues = topology(records)
     require_clean(issues + graph_issues)
     matches = defaultdict(list)
     covered_paths, covered_symbols = set(), set()
-    for match in traces(records, successors, paths, symbols):
+    for match, covered in traces(records, successors, paths, symbols):
         if "path" in match:
             covered_paths.add(match["path"])
-            scoped = records[match["chain"][0]].data.get("symbols", [])
-            covered_symbols.update(set(symbols).intersection(scoped))
-        else:
-            covered_symbols.add(match["symbol"])
+        covered_symbols.update(covered)
         matches[match["chain"][-1]].append(match)
 
-    gaps = [dict(code="unmapped_path", path=p) for p in paths if p not in covered_paths]
-    for path in paths:
-        if not local_file(project, path).is_file():
-            gaps.append(dict(code="source_missing" if explicit else "source_deleted", path=path))
+    gaps.extend(dict(code="unmapped_path", path=p) for p in paths if p not in covered_paths)
     if not paths and symbols:
         gaps.append(dict(code="source_unbound", reason="Supply changed paths to bind results to source files."))
     if len(paths) > 1 and symbols:
@@ -84,6 +97,8 @@ def impact(project, paths, symbols, as_of, *, base=None, history=0, receipt=None
                 gaps.append(dict(code="evidence_missing", decision=key, path=path))
         decisions.append(dict(id=key, title=record.data["title"], rule=source or content["Rule"],
                               verify=content.get("Verify"), evidence=record.data["evidence"],
+                              source_doc=record.data.get("source_doc"),
+                              symbols=sorted(set(record.data.get("symbols", []))),
                               matches=links, verified_by=record.data.get("verified_by", [])))
     plan = dict(version=1, as_of=as_of, paths=paths, symbols=symbols, decisions=decisions,
                 candidates=candidates(project, paths, history), gaps=gaps, ci_policy="keep_full_suite")

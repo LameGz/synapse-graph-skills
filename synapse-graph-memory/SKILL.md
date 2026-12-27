@@ -18,7 +18,9 @@ python "<skill>/scripts/synapse.py" impact --paths src/payment/refund.ts --symbo
 ```
 
 - `recall` gives topical context as JSON Lines. Default limit is three rows and
-  450 serialized UTF-8 bytes. A row may be omitted. Use `impact` for the full plan.
+  450 serialized UTF-8 bytes (`--budget-bytes` or `--budget-tokens`). A row may
+  be omitted. Use `impact` for the full plan. `--paths` and `--symbols` may be
+  repeated or given multiple values.
 - Prefer a single project-relative file with precise symbols. Without symbols
   the plan includes all applicable file constraints. Multi-file symbol filters
   need a second, per-file check. Provide `config:`, `contract:` or `module:` keys.
@@ -80,8 +82,9 @@ scenarios. A test is a repository-relative file with an optional `::selector`.
   `from_doc`, `status` and `valid_until`.
 - `applies_to` takes files, directories ending in `/`, single-segment `*`,
   whole-segment `**` or exact symbol keys. `symbols` narrows one path pattern.
-- `--replace` requires an existing ID. Preserve published predecessor edges
-  by repeating `--supersedes`. Give a successor its own ID and verification links.
+- `--replace` requires an existing ID. Pass `--valid-until ""` (or JSON `null`)
+  to clear expiry. Preserve published predecessor edges by repeating
+  `--supersedes`. Give a successor its own ID and verification links.
 - Status is `draft`, `active` or `expired`. Expiry never revives a predecessor.
   `valid_until` is inclusive. Reads accept `--as-of YYYY-MM-DD` in UTC.
 - Check project health again. Resolve diagnostics and review the record,

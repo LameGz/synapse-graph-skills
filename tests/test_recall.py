@@ -190,6 +190,34 @@ class RecallTests(unittest.TestCase):
         ok = invoke(self.project, "check", "--as-of", DATE)
         self.assertEqual(ok.returncode, 0, ok.stderr)
 
+    def test_recall_path_dedup_directory_rejection_symbol_isolation_and_scaling(self):
+        import time
+
+        bad = invoke(LEDGER, "recall", "--paths", "src/", "--as-of", DATE)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn(b"expected a file path", bad.stderr)
+        # On examples/ledger, querying refundReceiptId on refund.ts must not leak refundAmount via path stem.
+        self.assertEqual(recall(LEDGER, "--paths", "src/payment/refund.ts", "--query", "module:refundReceiptId"), [])
+        # Duplicate path spellings must stay a single file for symbol narrowing.
+        self.assertEqual(
+            recall(LEDGER, "--paths", "src/payment/refund.ts", "./src/payment/refund.ts",
+                   "--query", "module:refundReceiptId"),
+            [],
+        )
+        # Multi-generation inherited scope must still respect intermediate symbol narrowing.
+        write_fixture(self.project, "rec_v1", applies_to=["src/"])
+        write_fixture(self.project, "rec_v2", supersedes=["rec_v1"], applies_to=["src/pay.ts"],
+                      symbols=["module:price"])
+        write_fixture(self.project, "rec_v3", supersedes=["rec_v2"])
+        self.assertEqual(recall(self.project, "--paths", "src/pay.ts", "--query", "module:receipt"), [])
+        self.assertEqual(ids(recall(self.project, "--paths", "src/pay.ts", "--query", "module:price")), ["rec_v3"])
+        # Linear tokenization on continuous Chinese prose and non-CJK Unicode words.
+        self.assertTrue({"café", "テスト", "결제"} <= words("café テスト 결제"))
+        t0 = time.perf_counter()
+        terms = words("零头结算规则验证边界" * 500)
+        self.assertLess(time.perf_counter() - t0, 0.25)
+        self.assertIn("零头", terms)
+
 
 if __name__ == "__main__":
     unittest.main()
