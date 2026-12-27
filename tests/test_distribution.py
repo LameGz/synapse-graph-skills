@@ -41,6 +41,8 @@ def python(*args, **kwargs):
 def sandbox(target):
     shutil.copytree(SKILL, target / SKILL.name, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(ADAPTER.parent, target / "adapters", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("LICENSE", "NOTICE"):
+        shutil.copyfile(ROOT / name, target / name)
     path = target / "scripts" / BUILDER.name
     path.parent.mkdir()
     shutil.copyfile(BUILDER, path)
@@ -65,16 +67,23 @@ class DistributionTests(unittest.TestCase):
         return python(ADAPTER, host, "--project", project, "--synapse-root", skill, cwd=self.temp)
 
     def test_four_host_install_update_idempotence_and_legacy_bytes(self):
+        from test_integrity import link_directory
+
         result = python(ADAPTER, "list")
         self.assert_ok(result)
         self.assertEqual(dict(line.split("\t") for line in result.stdout.decode().splitlines()), HOSTS)
         alternate = self.temp / "alternate 技能" / "scripts" / "synapse.py"
         alternate.parent.mkdir(parents=True)
         shutil.copyfile(SKILL / "scripts/synapse.py", alternate)
+        real_root = self.temp / "real-hosts"
+        real_root.mkdir()
+        alias_root = self.temp / "alias-hosts"
+        link_directory(alias_root, real_root)
         for host, filename in HOSTS.items():
             with self.subTest(host=host):
-                project = self.temp / host
+                project = real_root / host
                 project.mkdir()
+                aliased = alias_root / host
                 target = project / filename
                 original_user = "用户规则\r\n\r\n".encode()
                 if host != "cursor":
@@ -83,15 +92,21 @@ class DistributionTests(unittest.TestCase):
                     file = project / legacy
                     file.parent.mkdir(exist_ok=True)
                     file.write_bytes(legacy.encode())
-                self.assert_ok(self.install(host, project))
+                self.assert_ok(self.install(host, aliased))
                 first = target.read_bytes()
                 self.assertIn(BEGIN, first)
                 self.assertIn(END, first)
                 self.assertIn(b'--project "."', first)
                 self.assertNotIn(project.as_posix().encode(), first)
+                self.assertNotIn(aliased.as_posix().encode(), first)
                 for path in (sys.executable, SKILL / "scripts/synapse.py"):
                     quoted = f'"{Path(path).as_posix()}"'.encode()
                     self.assertIn(quoted, first)
+                if os.name == "nt":
+                    if host == "claude-code":
+                        self.assertNotIn(b'& "', first)
+                    else:
+                        self.assertIn(b'& "', first)
                 self.assert_ok(self.install(host, project))
                 self.assertEqual(first, target.read_bytes())
                 if host != "cursor":
@@ -102,7 +117,7 @@ class DistributionTests(unittest.TestCase):
                 before = first.removeprefix(BOM).replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
                 custom = BOM + before + "保留结尾\r\n".encode()
                 target.write_bytes(custom)
-                self.assert_ok(self.install(host, project, alternate.parents[1]))
+                self.assert_ok(self.install(host, aliased, alternate.parents[1]))
                 updated = target.read_bytes()
                 self.assertEqual(updated.split(BEGIN)[0], custom.split(BEGIN)[0])
                 self.assertEqual(updated.split(END)[1], custom.split(END)[1])
@@ -139,6 +154,44 @@ class DistributionTests(unittest.TestCase):
         result = self.install("cursor", project)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(list(outside.iterdir()))
+
+    def test_adapter_refuses_resurrecting_deleted_file_and_supports_windows_sh(self):
+        import importlib.util
+        from unittest.mock import patch
+
+        spec = importlib.util.spec_from_file_location("install_adapter", ADAPTER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        project = self.temp / "delete-race"
+        project.mkdir()
+        target = project / "AGENTS.md"
+        target.write_bytes(b"local rules\n")
+        real_template = mod.template
+
+        def delete_during_render(*args, **kwargs):
+            target.unlink()
+            return real_template(*args, **kwargs)
+
+        with patch.object(mod, "template", side_effect=delete_during_render):
+            with self.assertRaisesRegex(ValueError, "changed or removed"):
+                mod.install("codex", project, SKILL)
+        self.assertFalse(target.exists())
+        if os.name == "nt":
+            sh_project = self.temp / "win-sh"
+            sh_project.mkdir()
+            self.assert_ok(self.install("claude-code", sh_project))
+            lines = (sh_project / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
+            prefix = next(l for l in lines if '--query "feature or symbol"' in l).split(" recall ", 1)[0]
+            self.assertFalse(prefix.startswith("& "))
+            cmd_run = subprocess.run(f"{prefix} check", shell=True, cwd=sh_project,
+                                     capture_output=True, timeout=30)
+            self.assert_ok(cmd_run)
+            bash = shutil.which("bash") or (
+                r"C:\Program Files\Git\bin\bash.exe" if Path(r"C:\Program Files\Git\bin\bash.exe").is_file() else None
+            )
+            if bash:
+                bash_run = run(bash, "-c", f"{prefix} check", cwd=sh_project)
+                self.assert_ok(bash_run)
 
     def test_committed_package_runs_outside_project_with_unicode_and_spaces(self):
         project = self.temp / "仓库 路径"
@@ -253,7 +306,8 @@ class DistributionTests(unittest.TestCase):
         self.assert_ok(inventory)
         self.assertEqual(set(inventory.stdout.decode("utf-8").strip("\0").split("\0")), expected)
         with ZipFile(PACKAGE) as archive:
-            embedded = {f"{SKILL.name}/{path}" for path in root_files if path.startswith("adapters/")}
+            embedded = {f"{SKILL.name}/{path}" for path in root_files
+                        if path.startswith("adapters/") or path in ("LICENSE", "NOTICE")}
             self.assertCountEqual(archive.namelist(), skill_files | embedded)
         scripts = list((SKILL / "scripts").rglob("*.py"))
         # Keep the original memory engine budget and count the new planner separately.
@@ -301,6 +355,22 @@ class DistributionTests(unittest.TestCase):
         self.assertTrue(frontmatter["description"])
         self.assert_ok(python(SKILL / "scripts/synapse.py", "--project", SKILL / "examples/ledger",
                               "check", "--as-of", DATE))
+        # Validate long_task scorer rejects duplicate failed entries and unknown kinds.
+        import importlib.util
+
+        scorer_spec = importlib.util.spec_from_file_location("score_long_task", ROOT / "evals/score_long_task.py")
+        scorer = importlib.util.module_from_spec(scorer_spec)
+        scorer_spec.loader.exec_module(scorer)
+        rows = [json.loads(line) for line in (ROOT / "evals/long_task.jsonl").read_text(encoding="utf-8").splitlines()]
+        scorer.validate_rows(rows)
+        dup = [dict(r) for r in rows]
+        dup[0] = dict(dup[0], failed=dup[0]["failed"] + dup[0]["failed"])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            scorer.validate_rows(dup)
+        bad_kind = [dict(r) for r in rows]
+        bad_kind[-1] = dict(bad_kind[-1], kind="unknown_kind")
+        with self.assertRaisesRegex(ValueError, "unknown kind"):
+            scorer.validate_rows(bad_kind)
 
 
 if __name__ == "__main__":

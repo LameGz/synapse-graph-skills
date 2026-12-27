@@ -34,7 +34,7 @@ python ../synapse-graph-memory/scripts/synapse.py impact --paths src/payment/ref
 | 输入 | 解释 |
 | --- | --- |
 | `impact --paths a.py b.ts` | 只看指定的仓库相对文件，允许删除的文件。路径区分大小写，允许反斜杠，禁止越出仓库 |
-| `impact` | 在 Git 根目录比较工作区与 HEAD，包含暂存、未暂存和未忽略的新文件，重命名保留旧、新路径。尚无首次提交时包含索引和新文件 |
+| `impact` | 在 Git 根目录比较工作区与 HEAD（含暂存区差异、未暂存改动与未忽略的新文件，排除 `.synapse/` 元数据；重命名保留旧、新路径；未跟踪的嵌套仓库与子模块会标为缺口）。尚无首次提交时包含索引和新文件 |
 | `impact --base <ref>` | 当前工作区与指定提交直接比较，包含工作区改动。需要分叉点时先取得 merge base。不能与 `--paths` 合用 |
 | `--symbols module:refundAmount` | 显式符号，区分大小写。只给符号时匹配 `applies_to` 中的独立键。与一个文件组合时，`symbols` 可收窄该文件。多个文件配一组符号时保留文件级匹配并提示 `ambiguous_symbols` |
 | `--history 50` | 最多 500 个最近的第一父链非合并提交。跳过单次超过 50 个路径的改动。按测试文件共同出现次数给出弱线索，不统计因果关系 |
@@ -70,7 +70,7 @@ python ../synapse-graph-memory/scripts/synapse.py impact --paths src/payment/ref
 
 - `checks.json` 和回执版本均为整数 1。验证项 ID 匹配 `[a-z][a-z0-9_-]*`，不得重复。场景是非空单行文本。环境至少一个，区分大小写，使用英文字母或数字开头，后续可含点、短横线和下划线。
 - 每个验证项与环境只能报告一次。`passed` 要求非空的 `evidence`。`failed` 和 `skipped` 始终留在缺口中，省略的环境标为 `missing`。重复 JSON 键、未知字段、匹配计划中无关的检查或环境均报错。
-- `plan_id` 是有效计划和输入文件、所引用的本地证据文件、指定测试文件内容的 SHA-256 摘要。日期、相关声明、候选或文件变化可能使回执失效。`stale_results` 时忽略旧结果，重新规划并验证。纯符号计划显示 `source_unbound`，无法确认源码，忽略回执。
+- `plan_id` 是有效计划、命中决策的符号与源文档绑定以及输入文件、所引用的本地证据与源文档、指定测试文件内容的 SHA-256 摘要。非权威的 `candidates` 提示不参与指纹；日期、相关声明、暂存差异或文件内容变化会使回执失效。`stale_results` 时忽略旧结果，重新规划并验证。纯符号计划显示 `source_unbound`，无法确认源码，忽略回执。
 - 摘要不能认证来源，也不覆盖未列出的依赖、外部环境和远程 URL 内容。`reported_pass` 仅表示清单上的项目收到了匹配的通过报告。请独立核实日志。切勿把结果写进决策或提交敏感日志。
 - `open` 表示仍有未解决的问题。`unmapped_path`、`unmapped_symbol`、`unmapped_decision` 指缺少关系，`unknown_check`、`test_missing`、`evidence_missing`、`source_doc_invalid` 指关系需要修复。`expired` 要求人重新确认。`no_changes` 表示没有变更输入。
 - 显式文件不存在时保留 `source_missing`，请检查拼写。Git 报告的旧文件已不在工作树中时保留 `source_deleted`，请复核删除、移动和文件改为目录的影响。两种情况都可以先预览计划，仍需人工确认。
@@ -80,7 +80,7 @@ python ../synapse-graph-memory/scripts/synapse.py impact --paths src/payment/ref
 
 用 `remember --json <file>` 或 `--json -` 输入对象，字段名使用下划线。列表字段为 `applies_to`、`symbols`、`evidence`、`verified_by`、`supersedes`、`tags`。命令行逐项重复参数。已发布记录必须有证据，URL 只做格式判断，本地文件需要存在。内联正文按 `## Rule`、`## Why`、`## Verify` 排列，最多 30 行，子标题从三级开始。引用模式用 `--from-doc "docs/adr.md#标题"` 读取唯一标题下的首段正文，不得同时指定内联 Rule。
 
-`--replace` 仅替换已有 ID，保留未指定的状态、有效期与适用范围。已发布的取代关系必须明确重申。原文档引用不变时，单改 Why 或 Verify 会保留另一段。若要切换到内联记录，须同时明确给出 Rule、Why、Verify 和证据，并省略文档指针。正式替代一条历史决定时，用新 ID 写入 `--supersedes rec_old`。校验后一起评审决策、证据、验证目录。旧版数据保留，迁移和钩子清单见[发行说明](../RELEASE_NOTES.md)。
+`--replace` 仅替换已有 ID，保留未指定的状态、有效期与适用范围；传入 `--valid-until ""`（或 JSON 中 `"valid_until": null`）可清除既有有效期。已发布的取代关系必须明确重申。原文档引用不变时，单改 Why 或 Verify 会保留另一段。若要切换到内联记录，须同时明确给出 Rule、Why、Verify 和证据，并省略文档指针。正式替代一条历史决定时，用新 ID 写入 `--supersedes rec_old`。校验后一起评审决策、证据、验证目录。旧版数据保留，迁移和钩子清单见[发行说明](../RELEASE_NOTES.md)。
 
 升级先发布读取器，再添加新字段。若需恢复，保留新写的记录副本，从同一历史点还原记录、目录、程序、安装包和受管指令，重新运行对应版本的健康检查。v1.x 旧资料和用户自行维护的宿主设置均单独保留。已有工作区无需清空。
 

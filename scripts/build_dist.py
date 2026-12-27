@@ -14,6 +14,8 @@ SKILL = "synapse-graph-memory"
 PACKAGE = ROOT / f"{SKILL}.skill"
 EXAMPLE = "examples/ledger"
 MEMBERS = (
+    "LICENSE",
+    "NOTICE",
     "SKILL.md",
     *(f"scripts/{name}.py" for name in (
         "model", "recall", "store", "synapse", "changes", "impact", "verification")),
@@ -30,7 +32,7 @@ def sources():
     files = {}
     for member in sorted(MEMBERS):
         name = f"{SKILL}/{member}"
-        source = ROOT / (member if member.startswith("adapters/") else name)
+        source = ROOT / (member if member.startswith("adapters/") or member in ("LICENSE", "NOTICE") else name)
         content = source.read_bytes()
         content.decode("utf-8")
         if b"\r" in content:
@@ -47,6 +49,10 @@ def package(files):
         with ZipFile(temp, "w") as archive:
             for name, content in files.items():
                 archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
+        if os.name != "nt":
+            mask = os.umask(0o022)
+            os.umask(mask)
+            temp.chmod(0o666 & ~mask)
         os.replace(temp, PACKAGE)
     finally:
         if temp is not None:

@@ -6,7 +6,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0F766E?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-2563EB?style=flat-square" alt="Python 3.10+">
   <a href="adapters/install_adapter.py"><img src="https://img.shields.io/badge/agents-4-0F172A?style=flat-square" alt="4 coding agents"></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/tests-73%20cases-0F766E?style=flat-square" alt="73 test cases"></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/tests-102%20cases-0F766E?style=flat-square" alt="102 test cases"></a>
   <a href="https://github.com/LameGz/synapse-graph-skills/actions/workflows/test.yml"><img src="https://github.com/LameGz/synapse-graph-skills/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a>
 </p>
 
