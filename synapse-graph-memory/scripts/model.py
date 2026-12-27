@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 
 ID = re.compile(r"rec_[a-z0-9][a-z0-9_-]*")
@@ -20,6 +21,10 @@ SECTIONS = ("Rule", "Why", "Verify")
 ATX = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*")
 SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 FENCE = re.compile(r" {0,3}(~{3,}|\x60{3,})(.*)")
+LIST_ITEM = re.compile(r" {0,3}(?:[-*+] |[0-9]+[.)] )")
+BLOCK_START = re.compile(r" {0,3}(?:[-*+] |>|[0-9]+[.)] )| {4}|\t")
+DIVIDER = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
+HTTP_PREFIX = re.compile(r"https?://", re.IGNORECASE)
 
 
 @dataclass(order=True)
@@ -95,9 +100,20 @@ def applies(value):
     return path
 
 
+def valid_url(value):
+    if not URL.fullmatch(value):
+        return False
+    parts = urlsplit(value)
+    try:
+        parts.port
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
 def doc_pointer(value):
     path, marker, heading = value.partition("#")
-    if not marker or not path or not heading.strip() or URL.fullmatch(value):
+    if not marker or not path or not heading.strip() or HTTP_PREFIX.match(value):
         raise ValueError("expected a local Markdown path followed by # and a heading")
     path = relative(path)
     if not path.lower().endswith((".md", ".markdown")):
@@ -106,7 +122,9 @@ def doc_pointer(value):
 
 
 def evidence_path(value):
-    if URL.fullmatch(value):
+    if HTTP_PREFIX.match(value):
+        if not valid_url(value):
+            raise ValueError(f"invalid HTTP(S) URL: {value!r}")
         return None
     path, _, _ = value.partition("#")
     return relative(path)
@@ -144,45 +162,69 @@ def format_scalar(value):
     return value
 
 
-def prose_lines(lines):
+def prose_lines(lines, *, state=None):
     """Mask fenced code and HTML comment blocks without moving line numbers."""
     fence = ""
     commented = False
     for line in lines:
         if not fence:
-            while commented or line.lstrip().startswith("<!--"):
-                _, end, line = line.partition("-->")
-                commented = not end
+            block_comment = not commented and line.lstrip().startswith("<!--")
+            out, rest = [], line
+            while rest:
                 if commented:
-                    break
+                    _, end, rest = rest.partition("-->")
+                    commented = not end
+                else:
+                    before, start, after = rest.partition("<!--")
+                    out.append(before)
+                    if not start:
+                        break
+                    _, end, rest = after.partition("-->")
+                    commented = not end
+            line = "" if block_comment else "".join(out)
         opening = FENCE.fullmatch(line)
         if opening:
             mark, rest = opening.groups()
             if not fence:
-                fence = mark
+                if mark[0] == "`" and "`" in rest:
+                    opening = None
+                else:
+                    fence = mark
             elif mark.startswith(fence) and not rest.strip():
                 fence = ""
+            else:
+                opening = None
         yield "" if opening or fence else line
+    if state is not None:
+        state["unclosed"] = bool(fence or commented)
 
 
-def headings(lines):
+def headings(lines, masked=None):
     """Yield heading position, content start, level and title outside fences."""
     previous = ""
-    for index, line in enumerate(prose_lines(lines)):
+    source = masked if masked is not None else prose_lines(lines)
+    for index, line in enumerate(source):
         atx = ATX.fullmatch(line)
-        if atx:
+        if atx and ATX.fullmatch(lines[index]):
             yield index, index + 1, len(atx[1]), re.sub(r"[ \t]+#+$", "", atx[2] or "").strip()
             previous = ""
         elif previous and SETEXT.fullmatch(line):
             yield index - 1, index + 1, 1 if line.lstrip().startswith("=") else 2, previous
             previous = ""
         else:
-            previous = line.strip() if len(line) - len(line.lstrip()) < 4 else ""
+            previous = "" if (BLOCK_START.match(line) or DIVIDER.fullmatch(line)) else line.strip()
 
 
 def section_values(body):
     lines = body.split("\n")
-    matches = [heading for heading in headings(lines) if heading[2] <= 2]
+    state = {}
+    masked = list(prose_lines(lines, state=state))
+    if state["unclosed"]:
+        raise ValueError("unclosed fenced code block or HTML comment")
+    matches = [heading for heading in headings(lines, masked) if heading[2] <= 2]
+    prefix_end = matches[0][0] if matches else len(lines)
+    if any(line.strip() for line in lines[:prefix_end]):
+        raise ValueError("unexpected text before section heading")
     sections = []
     for index, (start, end, level, name) in enumerate(matches):
         if level != 2 or name not in SECTIONS or not ATX.fullmatch(lines[start]):
@@ -230,6 +272,8 @@ def validate(record):
                 raise ValueError("duplicate check ID")
         except ValueError as error:
             raise Invalid(record.issue("format", f"{field}: {error}", field)) from error
+    if data["updated"] < data["created"]:
+        raise Invalid(record.issue("format", "updated cannot precede created", "updated"))
     if data.get("symbols"):
         scopes = data.get("applies_to", [])
         if len(scopes) != 1 or SYMBOL.fullmatch(scopes[0]):
@@ -327,12 +371,19 @@ def source_rule(project, source, *, record_path=None):
     start = titles[index][1]
     stop = titles[index + 1][0] if index + 1 < len(titles) else len(lines)
     paragraph = []
+    in_list = False
     for line in prose_lines(lines[start:stop]):
-        block = re.match(r" {0,3}(?:[-*+] |>|[0-9]+[.)] )| {4}|\t", line)
-        divider = re.fullmatch(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})", line)
-        if not line.strip() or block or divider:
+        if not line.strip():
             if paragraph:
                 break
+            in_list = False
+            continue
+        is_list = bool(LIST_ITEM.match(line))
+        if is_list or BLOCK_START.match(line) or DIVIDER.fullmatch(line) or in_list:
+            if paragraph:
+                break
+            if is_list:
+                in_list = True
         else:
             paragraph.append(line)
     if not paragraph:

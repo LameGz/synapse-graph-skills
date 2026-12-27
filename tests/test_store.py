@@ -173,6 +173,18 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(invoke(self.project, "recall", "--query", "payment").stdout, b"")
         self.assertFalse((self.project / ".synapse").exists())
 
+    def test_replace_can_clear_valid_until_and_dedup_backslash_source_evidence(self):
+        (self.project / "docs").mkdir()
+        (self.project / "docs/adr.md").write_text("## Policy\n\nKeep.\n", encoding="utf-8")
+        remember(self.project, fields("rec_exp", valid_until="2026-06-30"), BODY)
+        self.assert_ok(invoke(self.project, "remember", "--id", "rec_exp", "--replace", "--valid-until", ""))
+        cleared = parse(record_path(self.project, "rec_exp").read_text(encoding="utf-8"), "r.md").data
+        self.assertNotIn("valid_until", cleared)
+        remember(self.project, {"id": "rec_bs", "title": "BS", "source_doc": r"docs\adr.md#Policy",
+                                "evidence": ["docs/adr.md#Policy"]}, "")
+        bs = parse(record_path(self.project, "rec_bs").read_text(encoding="utf-8"), "r.md").data
+        self.assertEqual(bs["evidence"], ["docs/adr.md#Policy"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,22 +5,28 @@ import re
 from dataclasses import dataclass, field
 
 from model import SYMBOL, applies, relative, section_values
-from store import excludes_current_symbol, load, path_matches, read_source, require_clean, topology
+from store import excludes_chain_symbol, excludes_current_symbol, load, path_matches, read_source
+from store import require_clean, topology
 
 
 HAN = r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]"
-TOKEN = re.compile(r"[\w.-]+(?:/[\w.-]+)+|\w+(?:[.:-]\w+)+|[A-Za-z0-9_]+")
+RUN = re.compile(r"[\w./:-]+")
+NON_HAN_WORD = re.compile(r"[^\W_\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]+")
 HAN_RUN = re.compile(rf"{HAN}+")
 SYMBOL_TOKEN = re.compile(rf"(?<![\w.:/\\-]){SYMBOL.pattern}(?![\w:/\\-]|[.][\w])", re.ASCII)
 
 
 def words(text):
     result = set()
-    for match in TOKEN.finditer(text.lower().replace("\\", "/")):
-        token = match[0].removeprefix("./")
-        result.add(token)
+    for match in RUN.finditer(text.lower().replace("\\", "/")):
+        token = match[0].removeprefix("./").strip(".:-/")
+        if not token:
+            continue
+        if any(sep in token for sep in "/.:-"):
+            result.add(token)
         result.update(re.findall(r"[a-z0-9_]+", token))
         result.update(re.findall(r"[a-z0-9]+", token))
+        result.update(NON_HAN_WORD.findall(token))
     for match in HAN_RUN.finditer(text):
         token = match[0]
         result.update((token,) if len(token) == 1 else
@@ -67,33 +73,41 @@ class Hit:
         return row
 
 
-def matches_scope(record, paths, symbols, current=None):
+def matches_scope(record, paths, symbols, current=None, *, records=None, chain=None):
     filters = record.data.get("symbols", [])
     for target in record.data["applies_to"]:
         if SYMBOL.fullmatch(target):
             if target in symbols:
                 return True
         elif (len(paths) > 1 or not filters or not symbols or symbols.intersection(filters)) and any(
-                path_matches(applies(target), path) and
-                (len(paths) > 1 or current is None or not excludes_current_symbol(current, path, symbols))
+                path_matches(applies(target), path) and (
+                    len(paths) > 1
+                    or (records is not None and chain is not None
+                        and not excludes_chain_symbol(records, chain, path, symbols))
+                    or (records is None and (current is None or not excludes_current_symbol(current, path, symbols)))
+                )
                 for path in paths):
             return True
     return False
 
 
-def terminal(record_id, successors, resolved):
-    chain = []
-    while record_id not in resolved and record_id in successors:
-        chain.append(record_id)
-        record_id = successors[record_id]
-    end = resolved.get(record_id, record_id)
-    resolved.update(dict.fromkeys(chain, end))
-    return end
+def chain_ids(record_id, successors):
+    chain = [record_id]
+    while chain[-1] in successors:
+        chain.append(successors[chain[-1]])
+    return chain
 
 
 def collect(project, paths, query, as_of, use_applies, use_supersedes, include_verify=False):
-    paths = [relative(path) for path in paths]
-    terms = words(" ".join([query, *paths]))
+    normalized = []
+    for path in paths:
+        value = relative(path)
+        if value.endswith("/"):
+            raise ValueError(f"expected a file path: {path!r}")
+        normalized.append(value)
+    paths = list(dict.fromkeys(normalized))
+    query_terms = words(query)
+    terms = query_terms | words(" ".join(paths))
     symbols = set(SYMBOL_TOKEN.findall(query))
     records, issues = load(project)
     successors, graph_issues = topology(records)
@@ -108,7 +122,7 @@ def collect(project, paths, query, as_of, use_applies, use_supersedes, include_v
         if rule is not None:
             rules[record.id] = rule
     require_clean(issues)
-    contents, hits, resolved = {}, {}, {}
+    contents, hits = {}, {}
     for record in records.values():
         if not record.published:
             continue
@@ -118,11 +132,15 @@ def collect(project, paths, query, as_of, use_applies, use_supersedes, include_v
         contents[record.id] = content
         if not use_supersedes and record.expired(as_of):
             continue
+        chain = chain_ids(record.id, successors) if use_supersedes else [record.id]
+        end = chain[-1]
+        scope = use_applies and matches_scope(record, paths, symbols, records[end], records=records, chain=chain)
         prose = " ".join(content.values())
         text = " ".join([record.data["title"], *record.data["tags"], prose])
-        score = len(terms & words(text))
-        end = terminal(record.id, successors, resolved) if use_supersedes else record.id
-        scope = use_applies and matches_scope(record, paths, symbols, records[end])
+        excluded = (use_applies and len(paths) == 1 and bool(symbols)
+                    and excludes_chain_symbol(records, chain, paths[0], symbols))
+        active_terms = query_terms if excluded else terms
+        score = len(active_terms & words(text))
         if not (score or scope):
             continue
         hit = hits.setdefault(end, Hit(records[end]))

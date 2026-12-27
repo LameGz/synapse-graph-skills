@@ -9,7 +9,7 @@ from pathlib import Path
 # Read commands must also work from a skill directory inside the target project.
 sys.dont_write_bytecode = True
 
-from model import SECTIONS, day, utc_today
+from model import SECTIONS, day, section_values, utc_today
 from recall import retrieve
 from store import check, remember
 from impact import impact, explain
@@ -42,18 +42,18 @@ def parser():
     for key in LISTS:
         write.add_argument("--" + key.replace("_", "-"), action="append")
     read = sub.add_parser("recall", help="retrieve relevant decisions as UTF-8 JSON Lines")
-    read.add_argument("--paths", nargs="+", default=[])
+    read.add_argument("--paths", nargs="+", action="extend", default=[])
     read.add_argument("--query", default="")
     read.add_argument("--mode", choices=("mvg", "no-graph"), default="mvg")
     read.add_argument("--limit", type=nonnegative, default=3)
     read.add_argument("--include-verify", action="store_true", help="include verification notes and check IDs")
-    read.add_argument("--budget-tokens", type=nonnegative, default=450, metavar="BYTES")
+    read.add_argument("--budget-tokens", "--budget-bytes", type=nonnegative, default=450, metavar="BYTES")
     health = sub.add_parser("check", help="report record and graph problems without writing")
     plan = sub.add_parser("impact", help="trace changes to current decisions, checks and unverified environments")
     change = plan.add_mutually_exclusive_group()
-    change.add_argument("--paths", nargs="+", default=[], help="project-relative changed files")
+    change.add_argument("--paths", nargs="+", action="extend", default=[], help="project-relative changed files")
     change.add_argument("--base", help="compare the current checkout to this Git revision (default HEAD)")
-    plan.add_argument("--symbols", nargs="+", default=[], help="scope keys, e.g. module:refundAmount")
+    plan.add_argument("--symbols", nargs="+", action="extend", default=[], help="scope keys, e.g. module:refundAmount")
     plan.add_argument("--history", type=nonnegative, default=0, metavar="N",
                       help="suggest co-changed tests from up to 500 recent commits")
     plan.add_argument("--results", metavar="JSON", help="check external results against this plan, - for stdin")
@@ -94,8 +94,10 @@ def payload(args):
                 raise ValueError(f"{key} must be a nonempty string")
             value = value.replace("\r\n", "\n").replace("\r", "\n")
             value.encode("utf-8")
-            sections.append(f"## {heading}\n\n{value}")
-    body = "\n" + "\n\n".join(sections) + "\n" if sections else ""
+            sections.append((heading, value))
+    body = "".join(f"\n## {name}\n\n{value}\n" for name, value in sections)
+    if section_values(body) != [(name, value.strip("\n")) for name, value in sections]:
+        raise ValueError("a heading, fence or comment changed the requested record sections")
     return fields, body
 
 
